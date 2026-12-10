@@ -121,18 +121,26 @@ describe("local LLM detection", () => {
     expect(Date.now() - started).toBeLessThan(1000);
   });
 
-  it("picks the preferred model when available, else the first chat model", () => {
-    expect(pickModel(["a", "b"], "b")).toBe("b");
-    expect(pickModel(["a", "b"], "gone")).toBe("a");
-    expect(pickModel(["bge-m3", "text-embedding-3"])).toBeNull();
+  it("uses Qwen3 8B and nothing else, under the names Ollama and LM Studio give it", () => {
+    expect(pickModel(["llama3.1:latest", "qwen3:8b"])).toBe("qwen3:8b");
+    expect(pickModel(["qwen3:8b-q4_K_M"])).toBe("qwen3:8b-q4_K_M");
+    expect(pickModel(["qwen/qwen3-8b"])).toBe("qwen/qwen3-8b");
+    expect(pickModel(["Qwen3-8B-MLX-4bit"])).toBe("Qwen3-8B-MLX-4bit");
+    expect(pickModel(["llama3.1:latest", "qwen3:4b", "qwen3:80b", "qwen3:14b", "qwen2.5:8b"])).toBeNull();
+    expect(pickModel([])).toBeNull();
   });
 
-  it("resolves to a ready provider, or null when nothing is installed", async () => {
+  it("resolves to a ready provider, or null when Qwen3 8B is not there", async () => {
     const up = fakeFetch((url) =>
-      url.includes(":1234") ? json({ data: [{ id: "qwen" }] }) : new Response("", { status: 502 }),
+      url.includes(":1234") ? json({ data: [{ id: "llama3.1" }, { id: "qwen/qwen3-8b" }] }) : new Response("", { status: 502 }),
     );
     const provider = await resolveLocalProvider(up.fetch);
-    expect(provider).toMatchObject({ id: "lmstudio", kind: "local", model: "qwen" });
+    expect(provider).toMatchObject({ id: "lmstudio", kind: "local", model: "qwen/qwen3-8b" });
+
+    const otherModelsOnly = fakeFetch((url) =>
+      url.includes(":11434") ? json({ data: [{ id: "llama3.1:latest" }] }) : new Response("", { status: 502 }),
+    );
+    expect(await resolveLocalProvider(otherModelsOnly.fetch)).toBeNull();
 
     const down = fakeFetch(() => {
       throw new TypeError("connection refused");

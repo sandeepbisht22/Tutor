@@ -6,6 +6,8 @@
 //   - the SQLite database and outbound HTTP for AI calls (plugins)
 //   - the system keychain for cloud API keys
 //   - the built-in AI engine (engine.rs)
+//   - Claude through the Claude Code program, for the user's Claude plan (claude.rs)
+mod claude;
 mod engine;
 
 use std::{
@@ -198,7 +200,11 @@ pub fn run() {
             None,
         ))
         .manage(engine::Engine::default())
+        .manage(claude::ClaudeRuns::default())
         .invoke_handler(tauri::generate_handler![
+            claude::claude_code_status,
+            claude::claude_code_run,
+            claude::claude_code_cancel,
             engine::engine_status,
             engine::engine_install,
             engine::engine_cancel,

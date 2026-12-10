@@ -31,13 +31,18 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-/// The model Tutor downloads. A 4-billion-parameter model in 4-bit form:
-/// about 2.5 GB on disk, and it runs on a computer with 8 GB of memory.
-/// To change it, point this at another GGUF file and update MODEL_NAME.
+/// The model Tutor downloads: Qwen3 8B, an 8-billion-parameter model in 4-bit
+/// form. About 5 GB on disk; it needs about 6 GB of free memory while it works.
+/// It is the only model Tutor uses on this computer: with Ollama or LM Studio,
+/// Tutor looks for the same model there (LOCAL_MODEL in src/llm/detect.ts).
+/// To change it, point this at another GGUF file and update MODEL_NAME and
+/// MODEL_FILE (a new file name makes existing installs download the new model).
 const MODEL_URL: &str =
-    "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf";
-const MODEL_NAME: &str = "Qwen3 4B";
-const MODEL_FILE: &str = "model.gguf";
+    "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf";
+const MODEL_NAME: &str = "Qwen3 8B";
+const MODEL_FILE: &str = "qwen3-8b-q4_k_m.gguf";
+/// Models earlier versions of Tutor downloaded, deleted when the current one is set up.
+const OLD_MODEL_FILES: &[&str] = &["model.gguf", "model.gguf.part"];
 
 /// Where the newest engine build is listed.
 const RELEASE_API: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest";
@@ -229,6 +234,10 @@ async fn install(app: &AppHandle, engine: &Engine) -> Result<(), String> {
 
     let model = model_file(&dir);
     if !model.is_file() {
+        // free the space an older model takes before downloading this one
+        for old in OLD_MODEL_FILES {
+            let _ = fs::remove_file(dir.join(old));
+        }
         let url = std::env::var("TUTOR_MODEL_URL").unwrap_or_else(|_| MODEL_URL.to_string());
         download(&client, &url, &model, "model", app, engine).await?;
     }

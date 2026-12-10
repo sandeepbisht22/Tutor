@@ -231,7 +231,7 @@ describe("checking answers", () => {
 describe("choosing a model", () => {
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
   const localUp: FetchLike = async (url) => {
-    if (url.includes(":11434")) return json({ data: [{ id: "qwen" }] });
+    if (url.includes(":11434")) return json({ data: [{ id: "llama3.1:latest" }, { id: "qwen3:8b" }] });
     throw new TypeError("refused");
   };
   const localDown: FetchLike = async () => {
@@ -242,7 +242,7 @@ describe("choosing a model", () => {
   const noKey = { getApiKey: async () => null };
 
   it("prefers a model on this computer and falls back to the connected cloud model", async () => {
-    expect(await resolveProvider(cloud, { fetch: localUp, ...withKey })).toMatchObject({ kind: "local", model: "qwen" });
+    expect(await resolveProvider(cloud, { fetch: localUp, ...withKey })).toMatchObject({ kind: "local", model: "qwen3:8b" });
     expect(await resolveProvider(cloud, { fetch: localDown, ...withKey })).toMatchObject({ id: "anthropic", kind: "cloud", model: "claude-x" });
     expect(await resolveProvider(DEFAULT_SETTINGS, { fetch: localDown, ...withKey })).toBeNull();
     expect(await resolveProvider(cloud, { fetch: localDown, ...noKey })).toBeNull();
@@ -282,6 +282,57 @@ describe("choosing a model", () => {
     expect(await provider?.complete([{ role: "user", content: "hi" }])).toBe("hello");
     expect(starts).toBe(2);
     expect(urls.at(-1)).toBe("http://127.0.0.1:40123/v1/chat/completions");
+  });
+
+  it("streams from the built-in engine, starting it first", async () => {
+    let starts = 0;
+    const builtIn = {
+      installed: async () => ({ modelName: "Qwen3 4B" }),
+      start: async () => {
+        starts++;
+        return 40123;
+      },
+    };
+    const fetch: FetchLike = async (url) => {
+      if (!url.includes(":40123")) throw new TypeError("refused");
+      return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "hi there" } }] })}\n\ndata: [DONE]\n\n`);
+    };
+    const provider = await resolveProvider({ ...cloud, aiMode: "device" }, { fetch, ...withKey, builtIn });
+    const updates: string[] = [];
+    expect(await provider?.stream?.([{ role: "user", content: "hi" }], { onUpdate: (text) => updates.push(text) })).toBe("hi there");
+    expect(updates).toEqual(["hi there"]);
+    expect(starts).toBe(1);
+  });
+
+  it("uses Claude through Claude Code without an API key, when the desktop app can run it", async () => {
+    const subscription = { ...DEFAULT_SETTINGS, aiMode: "cloud" as const, cloudProvider: "claude-code" as const, cloudModel: "opus" };
+    let keyAsked = false;
+    const deps = {
+      fetch: localDown,
+      getApiKey: async () => {
+        keyAsked = true;
+        return null;
+      },
+    };
+    const claudeCode = { run: async () => ({ code: 0, stderr: "", cancelled: false }) };
+
+    expect(await resolveProvider(subscription, { ...deps, claudeCode })).toMatchObject({ id: "claude-code", kind: "cloud", model: "opus" });
+    expect(await resolveProvider({ ...subscription, cloudModel: "" }, { ...deps, claudeCode })).toMatchObject({ model: "sonnet" });
+    expect(await resolveProvider(subscription, deps)).toBeNull(); // the browser preview cannot start programs
+    expect(keyAsked).toBe(false);
+  });
+
+  it("passes over an AI app that does not have Qwen3 8B, for the built-in engine", async () => {
+    const otherModel: FetchLike = async (url) => {
+      if (url.includes(":11434")) return json({ data: [{ id: "llama3.1:latest" }] });
+      throw new TypeError("refused");
+    };
+    const installed = { installed: async () => ({ modelName: "Qwen3 8B" }), start: async () => 1 };
+    expect(await resolveProvider({ ...cloud, aiMode: "device" }, { fetch: otherModel, ...withKey, builtIn: installed })).toMatchObject({
+      id: "builtin",
+      model: "Qwen3 8B",
+    });
+    expect(await resolveProvider({ ...cloud, aiMode: "device" }, { fetch: otherModel, ...withKey })).toBeNull();
   });
 
   it("prefers an AI app that is already running over the built-in engine, and skips it when not installed", async () => {

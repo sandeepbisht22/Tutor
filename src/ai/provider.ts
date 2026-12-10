@@ -1,8 +1,9 @@
 import { createAnthropicProvider } from "../llm/anthropic";
+import { createClaudeCodeProvider, DEFAULT_CLAUDE_CODE_MODEL, type ClaudeCodeRunner } from "../llm/claudeCode";
 import { resolveLocalProvider } from "../llm/detect";
 import { createOpenAiCompatibleProvider } from "../llm/openaiCompatible";
 import type { FetchLike, LlmProvider } from "../llm/types";
-import type { CloudProvider, Settings } from "../repo/settings";
+import type { CloudProvider, KeyedCloudProvider, Settings } from "../repo/settings";
 
 /** Tutor's own engine: a model Tutor downloaded and runs itself. */
 export interface BuiltIn {
@@ -15,16 +16,19 @@ export interface BuiltIn {
 export interface ProviderDeps {
   fetch: FetchLike;
   /** reads the API key from the system keychain */
-  getApiKey(provider: Exclude<CloudProvider, "">): Promise<string | null>;
+  getApiKey(provider: KeyedCloudProvider): Promise<string | null>;
   builtIn?: BuiltIn;
+  /** runs the Claude Code program; only the desktop app can */
+  claudeCode?: ClaudeCodeRunner;
 }
 
 export const CLOUD_LABELS: Record<Exclude<CloudProvider, "">, string> = {
   anthropic: "Claude",
   openai: "ChatGPT",
+  "claude-code": "Claude, through Claude Code",
 };
 
-type AiSettings = Pick<Settings, "aiMode" | "localModel" | "cloudProvider" | "cloudModel">;
+type AiSettings = Pick<Settings, "aiMode" | "cloudProvider" | "cloudModel">;
 
 /**
  * The model Tutor should use right now, following the user's choice.
@@ -36,7 +40,7 @@ type AiSettings = Pick<Settings, "aiMode" | "localModel" | "cloudProvider" | "cl
 export async function resolveProvider(settings: AiSettings, deps: ProviderDeps): Promise<LlmProvider | null> {
   if (settings.aiMode === "off") return null;
   if (settings.aiMode !== "cloud") {
-    const local = await deviceProvider(settings, deps);
+    const local = await deviceProvider(deps);
     if (local || settings.aiMode === "device") return local;
   }
   return cloudProvider(settings, deps);
@@ -54,43 +58,55 @@ type DeviceDeps = Pick<ProviderDeps, "fetch" | "builtIn">;
  */
 export async function warmUpBuiltIn(settings: AiSettings, deps: DeviceDeps): Promise<boolean> {
   if (!deps.builtIn || settings.aiMode === "off" || settings.aiMode === "cloud") return false;
-  const local = await deviceProvider(settings, deps);
+  const local = await deviceProvider(deps);
   if (local?.id !== "builtin") return false;
   await deps.builtIn.start();
   return true;
 }
 
-/** A model on this computer: an AI app that is already running (Ollama, LM Studio), then Tutor's built-in engine. */
-async function deviceProvider(settings: AiSettings, deps: DeviceDeps): Promise<LlmProvider | null> {
-  return (await resolveLocalProvider(deps.fetch, { preferredModel: settings.localModel })) ?? (await builtInProvider(deps));
+/**
+ * Qwen3 8B on this computer: in an AI app that is already running (Ollama,
+ * LM Studio), then Tutor's built-in engine. Other local models are not used.
+ */
+async function deviceProvider(deps: DeviceDeps): Promise<LlmProvider | null> {
+  return (await resolveLocalProvider(deps.fetch)) ?? (await builtInProvider(deps));
 }
 
 async function builtInProvider(deps: DeviceDeps): Promise<LlmProvider | null> {
   const builtIn = deps.builtIn;
   const installed = await builtIn?.installed().catch(() => null);
   if (!builtIn || !installed) return null;
+  // The engine is started on first use and may have been stopped since, so
+  // every request asks for it (a no-op when it is already running).
+  const engine = async () => {
+    const port = await builtIn.start();
+    return createOpenAiCompatibleProvider({
+      id: "builtin",
+      label: "Tutor's built-in AI",
+      kind: "local",
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      model: installed.modelName,
+      fetch: deps.fetch,
+    });
+  };
   return {
     id: "builtin",
     label: "Tutor's built-in AI",
     kind: "local",
     model: installed.modelName,
-    // The engine is started on first use and may have been stopped since, so
-    // every request asks for it (a no-op when it is already running).
-    async complete(messages, options) {
-      const port = await builtIn.start();
-      return createOpenAiCompatibleProvider({
-        id: "builtin",
-        label: "Tutor's built-in AI",
-        kind: "local",
-        baseUrl: `http://127.0.0.1:${port}/v1`,
-        model: installed.modelName,
-        fetch: deps.fetch,
-      }).complete(messages, options);
+    complete: async (messages, options) => (await engine()).complete(messages, options),
+    stream: async (messages, options) => {
+      const provider = await engine();
+      return provider.stream ? provider.stream(messages, options) : provider.complete(messages, options);
     },
   };
 }
 
 async function cloudProvider(settings: AiSettings, deps: ProviderDeps): Promise<LlmProvider | null> {
+  if (settings.cloudProvider === "claude-code") {
+    if (!deps.claudeCode) return null;
+    return createClaudeCodeProvider({ model: settings.cloudModel || DEFAULT_CLAUDE_CODE_MODEL, runner: deps.claudeCode });
+  }
   if (!settings.cloudProvider || !settings.cloudModel) return null;
   const apiKey = await deps.getApiKey(settings.cloudProvider);
   if (!apiKey) return null;

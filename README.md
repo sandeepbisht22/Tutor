@@ -14,6 +14,7 @@ without an AI model.
 |---|---|
 | **Topic** | A subject you are learning. A topic can hold sub-topics. |
 | **Note** | What you wrote about a topic: text and images. |
+| **Chat** | A conversation with the AI about a note, kept with that note. |
 | **Question** | Something Tutor asks you. Made from a note, by you or by the AI. |
 | **Suggested question** | A question the AI wrote that you have not kept or dismissed yet. |
 | **Cover** | A patch you draw over part of an image. Tutor asks what is under it. |
@@ -25,6 +26,11 @@ without an AI model.
 
 - **Topics and sub-topics**, nested as deep as you like. You look at one topic at a time.
 - **Notes** with headings, lists, quotes, code and images, saved as you type.
+- **Chat while you write**: ask the AI about the topic next to your note, the way you would
+  in a chat with Claude, without leaving the app. It reads the note, so it can explain it,
+  point out mistakes in it, and quiz you on it. Show the chat, the note, or both side by
+  side, with a divider you can drag. "Add to note" puts an answer into the note at the
+  cursor. Each note keeps its own chat.
 - **Images with labels**: add text labels, boxes, arrows and covers on top of an image, and
   a description. They stay editable; the original image is never changed.
 - **Questions linked to their source**: each question remembers the paragraph or image it
@@ -48,7 +54,8 @@ without an AI model.
   appear. Questions can be shown as a list or as cards.
 - **Light and dark colours**: follows the system, or choose one in Settings.
 - **AI where you want it**: Tutor's built-in AI on your computer (one button to set up,
-  nothing else to install), Claude or ChatGPT with your own API key, both, or none.
+  nothing else to install), Claude with your Claude plan (through Claude Code), Claude or
+  ChatGPT with your own API key, or none.
 
 ## Run it
 
@@ -90,31 +97,48 @@ Tauri documentation explains how to add them.
 Open Settings, then "AI help".
 
 - **On this computer.** Choose "Set up AI on this computer". Tutor downloads its AI engine
-  and a model (about 2.6 GB, once) into its own data folder and shows the progress. You can
+  and Qwen3 8B (about 5 GB, once) into its own data folder and shows the progress. You can
   pause the download and continue it later. After that the AI works without internet and
   your notes never leave the computer. Tutor starts the engine by itself a few seconds
   after it opens (and again whenever it is needed), frees the model's memory after five
   idle minutes, and stops the engine when Tutor quits. "Remove the
   built-in AI" deletes it again.
-- **Ollama or LM Studio.** If one of these is already running on the computer, Tutor uses
-  its models instead of downloading anything.
-- **In the cloud.** Paste an API key for Claude (Anthropic) or ChatGPT (OpenAI). An API key
-  is a separate pay-per-use account, not part of a Claude or ChatGPT subscription. The key
-  is stored in the system keychain. When the cloud model is used, the paragraph being
-  worked on, or your typed answer, is sent to that provider.
+- **Ollama or LM Studio.** If one of these is already running on the computer and has
+  Qwen3 8B (`ollama pull qwen3:8b`, or `qwen/qwen3-8b` in LM Studio), Tutor uses it instead
+  of downloading anything. On this computer Tutor uses Qwen3 8B only: other models in
+  Ollama or LM Studio are passed over, and without Qwen3 8B there it uses its own.
+- **Claude, with your Claude plan.** Install [Claude Code](https://claude.com/claude-code),
+  open a terminal, run `claude` once and sign in with your Claude account. Then choose
+  "Claude, with my Claude plan" and "Connect". Tutor runs Claude Code in the background
+  for each answer, so there is no API key and what you use counts toward your plan's
+  limits. You can choose Sonnet, Opus or Haiku. Claude Code runs in an empty folder with
+  its tools, MCP servers, settings and memory files turned off, so it can only write
+  text, and it does not save the conversation.
+- **With an API key.** Paste an API key for Claude (Anthropic) or ChatGPT (OpenAI). An API
+  key is a separate pay-per-use account, not part of a Claude or ChatGPT subscription; a
+  ChatGPT subscription cannot be used by Tutor. The key is stored in the system keychain.
+
+When a cloud model is used (Claude Code included), what it works on is sent to that
+provider: the note and its chat, the paragraph a question is made from, or your typed
+answer.
 
 "Automatic" uses the computer's own AI when there is one and the cloud model otherwise.
 
 Tutor uses the model sparingly: one small request per paragraph you added or changed, after
-you leave the note, and one per typed answer that is not a word-for-word match.
+you leave the note, and one per typed answer that is not a word-for-word match. The chat
+sends one request per message, with the note and as much of the conversation as fits:
+about 4,000 characters of the note with Qwen3 8B, and up to 60,000 with a cloud model. A
+longer note is shortened in the middle.
 
 ### What the built-in AI is
 
 The engine is [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` (MIT
 license). Tutor asks GitHub for the project's newest release and downloads the build for
-your system: Apple Silicon or Intel on macOS, x64 or ARM on Windows. The model is Qwen3 4B
-(Apache 2.0 license) in 4-bit form, from the Qwen team's page on Hugging Face. It needs
-about 4 GB of free memory while it is working.
+your system: Apple Silicon or Intel on macOS, x64 or ARM on Windows. The model is Qwen3 8B
+(Apache 2.0 license) in 4-bit form (`Qwen3-8B-Q4_K_M.gguf`, about 5 GB), from the Qwen
+team's page on Hugging Face. It needs about 6 GB of free memory while it is working;
+Settings warns on a computer with less than 12 GB. A model from an earlier version of
+Tutor is deleted when this one is set up.
 
 Both choices are at the top of `src-tauri/src/engine.rs`. To use a different model, change
 `MODEL_URL` and `MODEL_NAME` there. For development, the environment variables
@@ -127,14 +151,15 @@ One SQLite file, `tutor.db`:
 - macOS: `~/Library/Application Support/app.tutor.desktop/`
 - Windows: `%APPDATA%\app.tutor.desktop\`
 
-Copy that file to back everything up, images included.
+Copy that file to back everything up, images and chats included. A note's chat is deleted
+with the note.
 
 The built-in AI, if you set it up, is in an `engine` folder in the app's data folder
 (the same folder on macOS; `%LOCALAPPDATA%\app.tutor.desktop\` on Windows).
 
 ## What has and has not been tested
 
-Tested: the logic (62 unit tests), the whole interface in a browser, and the real desktop
+Tested: the logic (129 unit tests), the whole interface in a browser, and the real desktop
 app on Linux, including the database, AI requests, the sticky window appearing on its
 timer, answering on it, and the app staying alive in the tray after the window is closed.
 
@@ -145,16 +170,26 @@ from it, and cleaned up an engine left running after a forced quit. The download
 from a local server, and the model was a tiny test model, because GitHub's release files
 and Hugging Face cannot be reached from the machine this was built on.
 
+The chat was tested in the browser preview against a stand-in for LM Studio: choosing Qwen3
+8B over the other models, streaming an answer, "Add to note", dragging the
+divider, keeping the chat after a reload, and dark colours. Claude Code was tested on macOS
+with a real Claude account: it answers, streams its answer, and stops when asked. Those two tests
+run with `cargo test --lib claude -- --ignored` (from `src-tauri`, with Claude Code signed
+in).
+
 Not yet tested, because it needs the real systems or accounts:
+
+- the chat inside the desktop window (it was tested in the browser preview), and Claude Code
+  on Windows
 
 - running on macOS and Windows (expect small visual differences to fix)
 - the built-in AI on macOS and Windows, and its two real downloads: the engine from
-  GitHub and the 2.5 GB Qwen3 model from Hugging Face, including how good and how fast
-  that model is at writing questions and checking answers
+  GitHub and the 5 GB Qwen3 8B model from Hugging Face, including how good and how fast
+  that model is at chatting, writing questions and checking answers
 - the sticky window above full-screen apps and across macOS Spaces
 - the tray icon, "start when I sign in", and the guard against opening two copies
 - storing API keys in the macOS Keychain and Windows Credential Manager
-- real cloud models: the Anthropic API and the OpenAI API
+- real cloud models through an API key: the Anthropic API and the OpenAI API
 - the GitHub workflow that builds the installers
 
 ## Not included
@@ -174,18 +209,21 @@ src/
   domain/    shared types and the vocabulary
   lib/       pure logic: note blocks and hashes, FSRS wrapper, sticky pacing
   repo/      all SQL: topics, notes, images, questions, attempts, settings
-  llm/       talking to models: OpenAI-compatible servers, Anthropic, detection
-  ai/        what the models are used for: suggestions, answer checks,
+  llm/       talking to models: OpenAI-compatible servers, Anthropic, Claude Code,
+             streaming, detection
+  ai/        what the models are used for: the chat, suggestions, answer checks,
              the background queue, choosing a model
   ui/        React screens; Shell.tsx is the main window (with Sidebar.tsx),
-             StickyApp.tsx the sticky one, theme.ts the light/dark choice
+             StickyApp.tsx the sticky one, theme.ts the light/dark choice,
+             NoteScreen.tsx a note with its chat (NoteChat.tsx) and questions
   styles/    the look, one CSS file per area. tokens.css holds every colour, radius,
              shadow and motion curve for light and dark (the structure and neutrals
              follow Anytype's: white islands on a tinted desk); reduced motion is
              in motion.css
   platform.ts  everything that differs between the desktop app and the browser preview
-src-tauri/   the Rust shell: windows, tray, keychain, plugins (lib.rs) and
-             the built-in AI engine: download, start, stop (engine.rs)
+src-tauri/   the Rust shell: windows, tray, keychain, plugins (lib.rs),
+             the built-in AI engine: download, start, stop (engine.rs), and
+             running Claude Code (claude.rs)
 ```
 
 Things worth knowing before changing code:
@@ -209,6 +247,18 @@ Things worth knowing before changing code:
 - **The built-in engine is a separate program** that Tutor starts on a free local port.
   `engine_ensure_running` is called before every request, so a stopped engine comes back
   by itself.
+- **The chat** keeps its messages in the `chat_messages` table. Each request puts the note,
+  as Markdown inside `<note>` tags, in the system prompt, followed by the newest messages
+  that fit (`src/ai/chat.ts`). Answers stream in; a model without streaming answers in one
+  piece.
+- **Claude Code is a separate program too.** `claude.rs` finds it (on the PATH or in the
+  usual install folders) and runs it once per answer. The system prompt, which holds the
+  note, goes in through a temporary file that is deleted afterwards, and the conversation
+  through its input, so neither is on the command line. Its output lines reach the page
+  over a Tauri channel. Stop, or closing the note, kills it. No `ANTHROPIC_*` variable from
+  Tutor's environment reaches it, so it always uses the signed-in Claude account. Its
+  tests: `cargo test --lib claude` (a stand-in script, no account needed) and the two
+  ignored ones above.
 
 ## License
 

@@ -14,8 +14,13 @@ export interface CompleteOptions {
   signal?: AbortSignal;
 }
 
+export interface StreamOptions extends CompleteOptions {
+  /** called with the whole visible reply so far, every time it changes */
+  onUpdate(textSoFar: string): void;
+}
+
 export interface LlmProvider {
-  /** e.g. "ollama", "lmstudio", "openai", "anthropic" */
+  /** e.g. "ollama", "lmstudio", "openai", "anthropic", "claude-code" */
   id: string;
   /** shown only in the advanced part of Settings */
   label: string;
@@ -23,6 +28,8 @@ export interface LlmProvider {
   kind: "local" | "cloud";
   model: string;
   complete(messages: ChatMessage[], options?: CompleteOptions): Promise<string>;
+  /** the reply piece by piece, as the model writes it; resolves to the whole reply */
+  stream?(messages: ChatMessage[], options: StreamOptions): Promise<string>;
 }
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;

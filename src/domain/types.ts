@@ -161,6 +161,19 @@ export interface Question extends Schedule {
   updatedAt: number;
 }
 
+export type ChatRole = "user" | "assistant";
+
+/** One message in the chat beside a note. */
+export interface ChatEntry {
+  id: string;
+  noteId: string;
+  role: ChatRole;
+  content: string;
+  /** which model wrote an answer, e.g. "sonnet · Claude Code"; null for the student's messages */
+  model: string | null;
+  createdAt: number;
+}
+
 export type AttemptPlace = "practice" | "sticky";
 /** 1 Forgot, 2 Barely, 3 Got it, 4 Easily */
 export type Rating = 1 | 2 | 3 | 4;

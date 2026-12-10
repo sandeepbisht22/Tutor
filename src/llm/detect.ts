@@ -22,11 +22,21 @@ export function chatModels(models: string[]): string[] {
   return models.filter((name) => !NOT_CHAT.test(name));
 }
 
-/** The user's chosen model if the server still has it, otherwise the first chat model. */
-export function pickModel(models: string[], preferred = ""): string | null {
-  const usable = chatModels(models);
-  if (preferred && usable.includes(preferred)) return preferred;
-  return usable[0] ?? null;
+/**
+ * The one model Tutor uses on this computer, the same one its built-in AI
+ * downloads (src-tauri/src/engine.rs). `pull` is its name in Ollama.
+ */
+export const LOCAL_MODEL = { label: "Qwen3 8B", pull: "qwen3:8b" } as const;
+
+/**
+ * Qwen3 8B under the names AI apps give it: "qwen3:8b" and "qwen3:8b-q4_K_M"
+ * in Ollama, "qwen/qwen3-8b" or "Qwen3-8B-MLX-4bit" in LM Studio. Not qwen3:80b.
+ */
+const QWEN3_8B = /(^|\/)qwen3[-:_]8b($|[-_:.@])/i;
+
+/** The server's Qwen3 8B, or null when it does not have it (other models are never used). */
+export function pickModel(models: string[]): string | null {
+  return chatModels(models).find((name) => QWEN3_8B.test(name)) ?? null;
 }
 
 /** Find local LLM servers that are running right now. Never throws. */
@@ -62,13 +72,10 @@ export async function detectLocalServers(fetch: FetchLike, timeoutMs = 1500): Pr
  * The provider the app should use right now, or null when none is available
  * (the app then simply works without smart features).
  */
-export async function resolveLocalProvider(
-  fetch: FetchLike,
-  options: { preferredModel?: string; timeoutMs?: number } = {},
-): Promise<LlmProvider | null> {
+export async function resolveLocalProvider(fetch: FetchLike, options: { timeoutMs?: number } = {}): Promise<LlmProvider | null> {
   const servers = await detectLocalServers(fetch, options.timeoutMs);
   for (const server of servers) {
-    const model = pickModel(server.models, options.preferredModel);
+    const model = pickModel(server.models);
     if (model) {
       return createOpenAiCompatibleProvider({
         id: server.id,

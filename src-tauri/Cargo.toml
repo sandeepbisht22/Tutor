@@ -25,12 +25,16 @@ keyring = { version = "3", features = ["apple-native", "windows-native"] }
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 # The built-in AI engine: downloading it, unpacking it, waiting for it to start.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
-tokio = { version = "1", features = ["time", "sync"] }
+# "process", "io-util" and "macros": running Claude Code and reading its answer (claude.rs)
+tokio = { version = "1", features = ["time", "sync", "process", "io-util", "macros"] }
 flate2 = "1"
 tar = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }
 
 [profile.release]
 codegen-units = 1

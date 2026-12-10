@@ -1,4 +1,6 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { newId } from "./lib/id";
+import type { ClaudeCodeExit, ClaudeCodeRunner } from "./llm/claudeCode";
 
 /**
  * Everything that differs between the desktop app and the browser preview
@@ -147,3 +149,69 @@ export const engineCancel = () => invoke<void>("engine_cancel");
 /** Start the engine if needed and wait until the model is loaded. Returns its local port. */
 export const engineEnsureRunning = () => invoke<number>("engine_ensure_running");
 export const engineRemove = () => invoke<void>("engine_remove");
+
+// ---------- Claude Code, for the user's Claude plan (desktop app only) ----------
+
+export interface ClaudeCodeStatus {
+  found: boolean;
+  /** where the program is */
+  path: string;
+  /** e.g. "2.1.302"; empty when unknown */
+  version: string;
+}
+
+/** Null in the browser preview, which cannot start programs. */
+export async function claudeCodeStatus(): Promise<ClaudeCodeStatus | null> {
+  if (!desktop) return null;
+  try {
+    return await invoke<ClaudeCodeStatus>("claude_code_status");
+  } catch {
+    return { found: false, path: "", version: "" };
+  }
+}
+
+type ClaudeEvent =
+  | { kind: "line"; line: string }
+  | { kind: "exit"; code: number | null; stderr: string; cancelled: boolean };
+
+/**
+ * Runs `claude` in the desktop shell (src-tauri/src/claude.rs). Its output
+ * lines and then its exit arrive in order on one channel.
+ */
+export const claudeCodeRunner: ClaudeCodeRunner | undefined = desktop
+  ? {
+      async run(request, onLine, signal) {
+        if (signal?.aborted) return { code: null, stderr: "", cancelled: true };
+        const id = newId();
+        let finish: ((exit: ClaudeCodeExit) => void) | undefined;
+        // Stop counts at once, even if Claude Code has not started yet; lines after it are dropped.
+        const stop = () => {
+          void invoke("claude_code_cancel", { id }).catch(() => undefined);
+          finish?.({ code: null, stderr: "", cancelled: true });
+        };
+        signal?.addEventListener("abort", stop, { once: true });
+        try {
+          return await new Promise<ClaudeCodeExit>((resolve, reject) => {
+            let settled = false;
+            finish = (exit) => {
+              if (settled) return;
+              settled = true;
+              resolve(exit);
+            };
+            const channel = new Channel<ClaudeEvent>();
+            channel.onmessage = (event) => {
+              if (settled) return;
+              if (event.kind === "line") onLine(event.line);
+              else finish?.({ code: event.code, stderr: event.stderr, cancelled: event.cancelled });
+            };
+            invoke("claude_code_run", { id, request, onEvent: channel }).catch((problem: unknown) => {
+              settled = true;
+              reject(problem);
+            });
+          });
+        } finally {
+          signal?.removeEventListener("abort", stop);
+        }
+      },
+    }
+  : undefined;

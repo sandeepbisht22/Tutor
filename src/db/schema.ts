@@ -109,4 +109,18 @@ export const migrations: string[][] = [
       value TEXT NOT NULL
     )`,
   ],
+
+  // v2 — the chat beside a note: what the student asked and what the model answered
+  [
+    `CREATE TABLE chat_messages (
+      id         TEXT PRIMARY KEY,
+      note_id    TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+      role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+      content    TEXT NOT NULL,
+      -- which model wrote an answer, as shown under it (NULL for the student's messages)
+      model      TEXT,
+      created_at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX idx_chat_messages_note ON chat_messages(note_id, created_at)`,
+  ],
 ];

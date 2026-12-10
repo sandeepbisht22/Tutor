@@ -7,15 +7,20 @@ import type { Db } from "../db/driver";
  * off     no AI at all
  */
 export type AiMode = "auto" | "device" | "cloud" | "off";
-export type CloudProvider = "" | "anthropic" | "openai";
+/**
+ * anthropic, openai   the provider's API, with the user's own API key
+ * claude-code         Claude through the Claude Code program, signed in to the user's Claude plan
+ */
+export type CloudProvider = "" | "anthropic" | "openai" | "claude-code";
+export const CLOUD_PROVIDERS: readonly CloudProvider[] = ["", "anthropic", "openai", "claude-code"];
+/** the cloud providers that need an API key */
+export type KeyedCloudProvider = Exclude<CloudProvider, "" | "claude-code">;
 
 export interface Settings {
   /** share of questions you want to still remember when they come back, 0.7–0.97 */
   retention: number;
 
   aiMode: AiMode;
-  /** model to use on the local AI app; empty = pick automatically */
-  localModel: string;
   cloudProvider: CloudProvider;
   cloudModel: string;
   /** write question suggestions from notes in the background */
@@ -36,7 +41,6 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   retention: 0.9,
   aiMode: "auto",
-  localModel: "",
   cloudProvider: "",
   cloudModel: "",
   autoSuggest: true,
@@ -69,7 +73,7 @@ export async function loadSettings(db: Db): Promise<Settings> {
 
   settings.retention = clampRetention(settings.retention);
   if (!["auto", "device", "cloud", "off"].includes(settings.aiMode)) settings.aiMode = DEFAULT_SETTINGS.aiMode;
-  if (!["", "anthropic", "openai"].includes(settings.cloudProvider)) settings.cloudProvider = "";
+  if (!CLOUD_PROVIDERS.includes(settings.cloudProvider)) settings.cloudProvider = "";
   settings.stickyEveryMinutes = Math.min(240, Math.max(1, Math.round(settings.stickyEveryMinutes)));
   return settings;
 }

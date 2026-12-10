@@ -48,7 +48,7 @@ export function NoteQuestions({ noteId, topicId, savedAt, getCurrentBlock, getDo
     return () => {
       active = false;
     };
-  }, [getProvider, settings.aiMode, settings.cloudModel, settings.localModel]);
+  }, [getProvider, settings.aiMode, settings.cloudProvider, settings.cloudModel]);
 
   // "/question" in the editor: start a question linked to the paragraph being written
   useEffect(() => {

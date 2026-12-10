@@ -4,7 +4,7 @@ import type { Db } from "../db";
 import { createScheduler, type Scheduler } from "../lib/scheduler";
 import { getFetch } from "../llm/http";
 import type { LlmProvider } from "../llm/types";
-import { emitEvent, engineEnsureRunning, engineStatus, getApiKey, onEvent } from "../platform";
+import { claudeCodeRunner, emitEvent, engineEnsureRunning, engineStatus, getApiKey, onEvent } from "../platform";
 import { loadSettings, saveSetting, type Settings } from "../repo/settings";
 
 /** What every screen can reach: the database, the settings, the scheduler and the AI model. */
@@ -87,7 +87,7 @@ export function AppProvider({ db, initialSettings, children }: { db: Db; initial
     const cached = provider.current;
     if (cached && Date.now() - cached.at < PROVIDER_TTL) return cached.value;
     const value = getFetch()
-      .then((fetch) => resolveProvider(settingsRef.current, { fetch, getApiKey, builtIn: BUILT_IN }))
+      .then((fetch) => resolveProvider(settingsRef.current, { fetch, getApiKey, builtIn: BUILT_IN, claudeCode: claudeCodeRunner }))
       .catch(() => null);
     provider.current = { at: Date.now(), value };
     return value;

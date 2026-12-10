@@ -1,13 +1,47 @@
 /* ---------- the note: a quiet writing column, questions beside it ---------- */
 
 .note {
+  position: relative;
+  height: 100%;
+  container: note / inline-size;
+  /* nothing inside may widen the page and let it scroll sideways */
+  overflow: clip;
+}
+
+/* Chat, note and questions as columns; a hidden pane takes no column. */
+.note-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   height: 100%;
 }
 
-.note.has-panel {
+.note-layout.has-panel {
   grid-template-columns: minmax(0, 1fr) 340px;
+}
+
+/* side by side: the chat as wide as it was dragged, the note always keeps 380px */
+.note-layout.view-split {
+  grid-template-columns: max(280px, min(var(--chat-width), calc(100% - 381px))) 1px minmax(0, 1fr);
+}
+
+.note-layout.view-split.has-panel {
+  grid-template-columns: max(280px, min(var(--chat-width), calc(100% - 721px))) 1px minmax(0, 1fr) 340px;
+}
+
+/* too narrow for three columns: the questions lie over the note instead */
+@container note (max-width: 1120px) {
+  .note-layout.view-split.has-panel {
+    grid-template-columns: max(280px, min(var(--chat-width), calc(100% - 381px))) 1px minmax(0, 1fr);
+  }
+
+  /* below the note's bar, so the Questions button that closes it stays in reach */
+  .note-layout.view-split .note-questions {
+    position: absolute;
+    inset: 46px 0 0 auto;
+    z-index: 4;
+    width: min(340px, 100%);
+    box-shadow: var(--shadow-3);
+  }
 }
 
 .note-main {
@@ -41,6 +75,27 @@
   display: flex;
   align-items: center;
   gap: 1px;
+}
+
+/* a narrow note keeps its bar on one line: the formatting tools scroll instead */
+.note-bar .toolbar {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.note-bar .toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* and "Saved" and "Questions" keep only their icons */
+@container (max-width: 560px) {
+  .note-bar .save-state:not(.is-error),
+  .note-bar > .btn {
+    gap: 0;
+    font-size: 0;
+  }
 }
 
 .toolbar-gap {
@@ -103,8 +158,20 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   font-size: 13px;
   animation: fade-in 160ms ease-out;
+}
+
+.inline-confirm-text {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inline-confirm > button {
+  flex: none;
 }
 
 .note-problem {

@@ -1,29 +1,24 @@
 import { Brain, Database, Monitor, Moon, Palette, StickyNote, Sun, Target } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { CLOUD_LABELS } from "../ai/provider";
-import { listAnthropicModels } from "../llm/anthropic";
-import { chatModels, detectLocalServers, pickModel, type DetectedServer } from "../llm/detect";
+import { detectLocalServers, LOCAL_MODEL, pickModel, type DetectedServer } from "../llm/detect";
 import { getFetch } from "../llm/http";
-import { listOpenAiCompatibleModels } from "../llm/openaiCompatible";
 import { startOfTomorrow } from "../lib/sticky";
 import {
-  deleteApiKey,
   desktop,
   engineCancel,
   engineInstall,
   engineRemove,
   engineStatus,
-  getApiKey,
   launchAtLoginEnabled,
   onEvent,
-  setApiKey,
   setLaunchAtLogin,
   totalMemoryGb,
   type EngineProgress,
   type EngineStatus,
 } from "../platform";
-import { clampRetention, STICKY_INTERVALS, type AiMode, type CloudProvider } from "../repo/settings";
+import { clampRetention, STICKY_INTERVALS, type AiMode } from "../repo/settings";
 import { errorText, useApp } from "./app";
+import { CloudModel } from "./CloudModel";
 import { readTheme, saveTheme, followThemeChanges, type ThemeChoice } from "./theme";
 
 const MODES: { value: AiMode; label: string; detail: string }[] = [
@@ -32,8 +27,6 @@ const MODES: { value: AiMode; label: string; detail: string }[] = [
   { value: "cloud", label: "Cloud only", detail: "Always use the cloud model you connected." },
   { value: "off", label: "Off", detail: "No AI. You write every question and rate your own answers." },
 ];
-
-const NOT_CHAT = /embed|whisper|tts|dall|image|audio|moderation|realtime|transcribe|speech|search|sora/i;
 
 type Test = { state: "idle" | "running" } | { state: "ok" | "failed"; text: string };
 
@@ -157,7 +150,8 @@ export function SettingsScreen() {
       <section>
         <SectionTitle icon={<Brain size={17} />}>AI help</SectionTitle>
         <p className="muted">
-          An AI model lets Tutor write questions from your notes and check the answers you type. Everything else works without it.
+          An AI model lets you chat about a note while you write it, and lets Tutor write questions from your notes and check
+          the answers you type. Everything else works without it.
         </p>
         <div className="choice-list" role="radiogroup" aria-label="Where AI runs">
           {MODES.map((mode) => (
@@ -284,7 +278,7 @@ const gb = (bytes: number) => (bytes / 1e9).toFixed(1);
 
 /** The model on this computer: an AI app that is already running, or Tutor's own built-in engine. */
 function DeviceModel() {
-  const { settings, setSetting, resetProvider } = useApp();
+  const { resetProvider } = useApp();
   const [servers, setServers] = useState<DetectedServer[] | null>(null);
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const [memory, setMemory] = useState<number | null>(null);
@@ -311,8 +305,10 @@ function DeviceModel() {
     [],
   );
 
-  const external = servers?.find((server) => pickModel(server.models, settings.localModel) !== null);
-  const model = external ? pickModel(external.models, settings.localModel) : null;
+  // Tutor uses Qwen3 8B and nothing else; an AI app without it is passed over
+  const external = servers?.find((server) => pickModel(server.models) !== null);
+  const model = external ? pickModel(external.models) : null;
+  const withoutModel = external ? [] : (servers ?? []);
 
   const install = async () => {
     setSetup({ state: "running", progress: null });
@@ -348,20 +344,9 @@ function DeviceModel() {
       ) : external && model ? (
         <>
           <p>
-            <strong>Ready.</strong> Using {model} through {external.label}, which is running on this computer.
+            <strong>Ready.</strong> Using {LOCAL_MODEL.label} ({model}) through {external.label}, which is running on this
+            computer.
           </p>
-          {external.models.length > 1 && (
-            <label className="field-row">
-              Model
-              <select value={model} onChange={(event) => void setSetting("localModel", event.target.value)}>
-                {external.models.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
         </>
       ) : engine.installed ? (
         <p>
@@ -397,12 +382,14 @@ function DeviceModel() {
       ) : (
         <>
           <p>
-            <strong>Tutor can set up AI on this computer for you.</strong> It is a one-time download of about 2.6 GB. After
-            that it works without internet, and your notes never leave this computer. Nothing else needs to be installed.
+            <strong>Tutor can set up AI on this computer for you.</strong> It downloads {LOCAL_MODEL.label} once, about 5 GB.
+            After that it works without internet, and your notes never leave this computer. Nothing else needs to be
+            installed.
           </p>
-          {memory !== null && memory < 7 && (
+          {memory !== null && memory < 12 && (
             <p className="muted">
-              This computer has {Math.round(memory)} GB of memory. The AI will work, but slowly; a cloud model may suit it better.
+              This computer has {Math.round(memory)} GB of memory. {LOCAL_MODEL.label} needs about 6 GB free while it works, so
+              it may be slow here; a cloud model may suit this computer better.
             </p>
           )}
           <div className="row">
@@ -426,7 +413,7 @@ function DeviceModel() {
           {engine.installed &&
             (confirmRemove ? (
               <>
-                <span>Delete the built-in AI (about 2.6 GB)?</span>
+                <span>Delete the built-in AI (about 5 GB)?</span>
                 <button className="btn-danger" onClick={() => void remove()}>
                   Delete it
                 </button>
@@ -441,121 +428,18 @@ function DeviceModel() {
             ))}
         </div>
       )}
-      {servers !== null && !external && (
-        <p className="hint">Already use Ollama or LM Studio? Tutor uses their models instead whenever one of them is running.</p>
+      {withoutModel.length > 0 && (
+        <p className="hint">
+          {withoutModel.map((server) => server.label).join(" and ")} is running but does not have {LOCAL_MODEL.label}, the only
+          model Tutor uses. To use it there, add it (in Ollama: <code>ollama pull {LOCAL_MODEL.pull}</code>) and choose Look
+          again.
+        </p>
       )}
-    </div>
-  );
-}
-
-/** Connecting Claude or ChatGPT with the user's own API key. */
-function CloudModel() {
-  const { settings, setSetting, resetProvider } = useApp();
-  const [provider, setProvider] = useState<Exclude<CloudProvider, "">>(settings.cloudProvider || "anthropic");
-  const [key, setKey] = useState("");
-  const [models, setModels] = useState<string[]>([]);
-  const [state, setState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
-  const connected = settings.cloudProvider !== "";
-
-  const loadModels = useCallback(async (which: Exclude<CloudProvider, "">, apiKey: string) => {
-    const fetch = await getFetch();
-    const list =
-      which === "anthropic"
-        ? await listAnthropicModels(apiKey, fetch)
-        : chatModels(await listOpenAiCompatibleModels("https://api.openai.com/v1", fetch, { apiKey })).filter(
-            (name) => !NOT_CHAT.test(name),
-          );
-    return list;
-  }, []);
-
-  // when already connected, fetch the model list for the picker
-  useEffect(() => {
-    if (!settings.cloudProvider) return;
-    const which = settings.cloudProvider;
-    let active = true;
-    void getApiKey(which)
-      .then((stored) => (stored ? loadModels(which, stored) : []))
-      .then((list) => active && setModels(list))
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [loadModels, settings.cloudProvider]);
-
-  const connect = async () => {
-    setState({ busy: true, error: null });
-    try {
-      const list = await loadModels(provider, key.trim()); // also proves the key works
-      if (list.length === 0) throw new Error("That key works, but no usable model was found on the account.");
-      await setApiKey(provider, key.trim());
-      setModels(list);
-      await setSetting("cloudModel", list[0]);
-      await setSetting("cloudProvider", provider);
-      setKey("");
-      setState({ busy: false, error: null });
-    } catch (problem) {
-      setState({ busy: false, error: `Could not connect: ${errorText(problem)}` });
-    }
-  };
-
-  const disconnect = async () => {
-    if (settings.cloudProvider) await deleteApiKey(settings.cloudProvider);
-    await setSetting("cloudProvider", "");
-    await setSetting("cloudModel", "");
-    setModels([]);
-    resetProvider();
-  };
-
-  return (
-    <div className="panel">
-      <h3>In the cloud</h3>
-      {connected && settings.cloudProvider ? (
-        <>
-          <p>
-            <strong>Connected to {CLOUD_LABELS[settings.cloudProvider]}.</strong> When the cloud model is used, the paragraph
-            being worked on, or your typed answer, is sent to that company.
-          </p>
-          <label className="field-row">
-            Model
-            <select value={settings.cloudModel} onChange={(event) => void setSetting("cloudModel", event.target.value)}>
-              {[...new Set([settings.cloudModel, ...models])].filter(Boolean).map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button className="btn" onClick={() => void disconnect()}>
-            Disconnect and delete the key
-          </button>
-        </>
-      ) : (
-        <>
-          <p className="muted">
-            Use Claude or ChatGPT instead of a model on this computer. This needs an API key, which is a separate, pay-per-use
-            account with the provider and is not included in a Claude or ChatGPT subscription. The key is kept in your
-            system's password store. Text from your notes is sent to the provider when the cloud model is used.
-          </p>
-          <div className="row">
-            <select aria-label="Provider" value={provider} onChange={(event) => setProvider(event.target.value as "anthropic" | "openai")}>
-              <option value="anthropic">Claude (Anthropic)</option>
-              <option value="openai">ChatGPT (OpenAI)</option>
-            </select>
-            <input
-              className="text-input"
-              type="password"
-              aria-label="API key"
-              placeholder="Paste your API key"
-              autoComplete="off"
-              value={key}
-              onChange={(event) => setKey(event.target.value)}
-            />
-            <button className="btn-primary" disabled={key.trim() === "" || state.busy} onClick={() => void connect()}>
-              {state.busy ? "Connecting…" : "Connect"}
-            </button>
-          </div>
-          {state.error && <p className="form-error">{state.error}</p>}
-        </>
+      {servers !== null && servers.length === 0 && (
+        <p className="hint">
+          Already use Ollama or LM Studio? Tutor uses {LOCAL_MODEL.label} from them whenever one of them is running and has it
+          (in Ollama: <code>ollama pull {LOCAL_MODEL.pull}</code>).
+        </p>
       )}
     </div>
   );

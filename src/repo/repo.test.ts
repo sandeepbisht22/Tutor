@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../db/driver";
 import { migrate } from "../db/migrate";
+import { migrations } from "../db/schema";
 import type { Annotation, DocNode } from "../domain/types";
 import { createScheduler } from "../lib/scheduler";
 import { openTestDb } from "../test/nodeDb";
@@ -58,7 +59,7 @@ describe("migrations", () => {
     await migrate(db);
     await migrate(db);
     const rows = await db.select<{ n: number }>(`SELECT COUNT(*) AS n FROM schema_migrations`);
-    expect(rows[0].n).toBe(1);
+    expect(rows[0].n).toBe(migrations.length);
   });
 });
 

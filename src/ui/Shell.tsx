@@ -182,6 +182,8 @@ export function Shell() {
       <NoteScreen
         key={route.noteId}
         noteId={route.noteId}
+        topicName={topic?.name ?? ""}
+        onOpenSettings={() => go({ name: "settings" })}
         onLeave={(noteId) => wantsSuggestions && queue.enqueue(noteId)}
         onSuggest={(noteId) => queue.enqueue(noteId)}
         onDelete={() =>
