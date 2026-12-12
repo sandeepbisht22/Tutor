@@ -15,15 +15,25 @@ export interface ChatTurn {
   page?: SharedPage | null;
 }
 
+/** Another note this chat is shared with. Its text is sent when the model has room for it. */
+export interface OtherNote {
+  title: string;
+  doc?: DocNode;
+}
+
 export interface ChatContext {
   topicName: string;
   noteTitle: string;
   noteDoc: DocNode;
+  /** the other notes this chat was carried on from (or to) */
+  otherNotes?: OtherNote[];
 }
 
 /** How much a request may carry, in characters, and how long the reply may be, in tokens. */
 export interface ChatBudget {
   noteChars: number;
+  /** of the other notes a shared chat belongs to, all together (0: their titles only) */
+  otherNotesChars: number;
   /** of the newest web page shared in the chat */
   pageChars: number;
   totalChars: number;
@@ -35,9 +45,10 @@ export interface ChatBudget {
  * built-in engine does), so their requests stay small. Cloud models take far more.
  */
 export function chatBudget(kind: LlmProvider["kind"]): ChatBudget {
+  // a local model's window is kept for the conversation itself: other notes go by title only
   return kind === "local"
-    ? { noteChars: 4_000, pageChars: 3_000, totalChars: 9_000, maxTokens: 1_500 }
-    : { noteChars: 60_000, pageChars: 40_000, totalChars: 150_000, maxTokens: 4_000 };
+    ? { noteChars: 4_000, otherNotesChars: 0, pageChars: 3_000, totalChars: 9_000, maxTokens: 1_500 }
+    : { noteChars: 60_000, otherNotesChars: 30_000, pageChars: 40_000, totalChars: 150_000, maxTokens: 4_000 };
 }
 
 /** Shown under an answer: which model wrote it, and where it ran. */
@@ -77,7 +88,8 @@ export function buildChatMessages(input: { context: ChatContext; history: ChatTu
   const { context, history, budget } = input;
   const note = clipMiddle(noteAsMarkdown(context.noteDoc), budget.noteChars);
   const title = attribute(context.noteTitle.trim()) || "Untitled note";
-  const system = `${chatSystemPrompt(context.topicName)}\n\n<note title="${title}">\n${untagged(note) || "(The note is empty so far.)"}\n</note>`;
+  const shared = sharedNotes(context.otherNotes ?? [], budget.otherNotesChars);
+  const system = `${chatSystemPrompt(context.topicName)}${shared ? `\n\n${shared}` : ""}\n\n<note title="${title}">\n${untagged(note) || "(The note is empty so far.)"}\n</note>`;
   // Only the newest page is sent in full: it is the one being asked about, and pages are long.
   const newestPage = history.reduce((found, turn, index) => (turn.page ? index : found), -1);
   const turns = history.map((turn, index) => ({
@@ -85,6 +97,28 @@ export function buildChatMessages(input: { context: ChatContext; history: ChatTu
     content: turn.page ? `${pageBlock(turn.page, index === newestPage, budget.pageChars)}\n\n${turn.content}` : turn.content,
   }));
   return [{ role: "system", content: system }, ...fitHistory(turns, budget.totalChars - system.length)];
+}
+
+/**
+ * A chat carried on across notes. The conversation goes on as it was; earlier
+ * messages may be about the other notes, so their text comes too when there is
+ * room (shared out evenly), before the note open now.
+ */
+function sharedNotes(others: OtherNote[], max: number): string {
+  if (others.length === 0) return "";
+  const name = (other: OtherNote) => attribute(other.title.trim()) || "Untitled note";
+  const intro = `This chat is shared with the student's other notes: ${others.map((other) => `"${name(other)}"`).join(", ")}.`;
+  if (max <= 0) return `${intro}\nEarlier messages may be about those notes. The note below is the one open now.`;
+
+  const each = Math.floor(max / others.length);
+  const blocks = others.map((other) => {
+    const text = untagged(clipMiddle(noteAsMarkdown(other.doc ?? { type: "doc" }), each));
+    return `<note title="${name(other)}" status="earlier">\n${text || "(This note is empty.)"}\n</note>`;
+  });
+  return [
+    `${intro}\nEarlier messages may be about those notes; their text comes first below, marked status="earlier". The last note is the one open now.`,
+    ...blocks,
+  ].join("\n\n");
 }
 
 /**

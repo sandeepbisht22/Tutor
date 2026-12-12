@@ -3,8 +3,9 @@ import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Check, LoaderCircle, PanelRightClose, PanelRightOpen, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { DocNode, Note, SharedPage } from "../domain/types";
+import type { DocNode, Note, NoteRef, SharedPage } from "../domain/types";
 import { browserAvailable } from "../platform";
+import { otherNotesInChat } from "../repo/chats";
 import { getNote, saveNote, setSuggestQuestions } from "../repo/notes";
 import { openAndRead, openPage } from "../web/browser";
 import { errorText, useApp } from "./app";
@@ -59,7 +60,8 @@ function LoadedNote({ note, topicName, onLeave, onSuggest, onDelete, onOpenSetti
   const [title, setTitle] = useState(note.title);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [savedAt, setSavedAt] = useState(0);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  /** the question asked before deleting the note, while it is asked */
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [panelOpen, showPanel] = useStoredFlag(PANEL_KEY, false);
   const [suggestOn, setSuggestOn] = useState(note.suggestQuestions);
@@ -202,6 +204,19 @@ function LoadedNote({ note, topicName, onLeave, onSuggest, onDelete, onOpenSetti
     [db, note.id],
   );
 
+  /** Ask before deleting. A chat shared with other notes is not deleted, so the question says so. */
+  const askToDelete = async () => {
+    let others: NoteRef[] = [];
+    try {
+      others = await otherNotesInChat(db, note.id);
+    } catch {
+      // the plain question is still right about the note and its questions
+    }
+    const names = others.map((other) => `“${other.title.trim() || "Untitled note"}”`);
+    const keeps = names.length === 1 ? names[0] : `${names.length} other notes`;
+    setConfirmDelete(others.length > 0 ? `Delete this note and its questions? Its chat stays with ${keeps}.` : "Delete this note, its questions and its chat?");
+  };
+
   const togglePanel = () => showPanel(!panelOpen);
   const askQuestion = () => {
     showPanel(true);
@@ -313,10 +328,10 @@ function LoadedNote({ note, topicName, onLeave, onSuggest, onDelete, onOpenSetti
               {saveState === "saving" ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : saveState === "saved" ? <Check size={13} aria-hidden="true" /> : null}
               {saveState === "saving" ? "Saving…" : saveState === "error" ? "Could not save" : "Saved"}
             </span>
-            {confirmDelete ? (
+            {confirmDelete !== null ? (
               <span className="inline-confirm">
-                <span className="inline-confirm-text" title="Delete this note, its questions and its chat?">
-                  Delete this note, its questions and its chat?
+                <span className="inline-confirm-text" title={confirmDelete}>
+                  {confirmDelete}
                 </span>
                 <button
                   className="btn-danger"
@@ -327,13 +342,13 @@ function LoadedNote({ note, topicName, onLeave, onSuggest, onDelete, onOpenSetti
                 >
                   Delete note
                 </button>
-                <button className="btn-quiet" onClick={() => setConfirmDelete(false)}>
+                <button className="btn-quiet" onClick={() => setConfirmDelete(null)}>
                   Keep it
                 </button>
               </span>
             ) : (
               <>
-                <button className="icon-btn" aria-label="Delete note" title="Delete note" onClick={() => setConfirmDelete(true)}>
+                <button className="icon-btn" aria-label="Delete note" title="Delete note" onClick={() => void askToDelete()}>
                   <Trash2 size={15} />
                 </button>
                 {questionsButton}

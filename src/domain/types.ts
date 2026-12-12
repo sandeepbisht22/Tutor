@@ -175,9 +175,11 @@ export interface SharedPage {
   selection: boolean;
 }
 
-/** One message in the chat beside a note. */
+/** One message in a chat. A chat can be carried on from one note to others. */
 export interface ChatEntry {
   id: string;
+  chatId: string;
+  /** a note the chat belongs to: the one it was written on, while that note is in the chat */
   noteId: string;
   role: ChatRole;
   content: string;
@@ -186,6 +188,25 @@ export interface ChatEntry {
   /** a web page the student shared with this message */
   page: SharedPage | null;
   createdAt: number;
+}
+
+/** A note a chat belongs to, as the chat picker names it. */
+export interface ChatNote {
+  id: string;
+  title: string;
+  topicName: string;
+}
+
+/** An earlier chat the student can carry on with on another note. */
+export interface ChatSummary {
+  id: string;
+  /** the notes it is the chat of, most recently edited first */
+  notes: ChatNote[];
+  messageCount: number;
+  /** when the newest message was written */
+  lastAt: number;
+  /** the student's first question, to recognise the chat by */
+  firstQuestion: string;
 }
 
 export type AttemptPlace = "practice" | "sticky";

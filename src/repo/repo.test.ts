@@ -6,6 +6,7 @@ import type { Annotation, DocNode } from "../domain/types";
 import { createScheduler } from "../lib/scheduler";
 import { openTestDb } from "../test/nodeDb";
 import { getActivity, getPracticeStats, listAttempts, recordAttempt, typicalAnswerMs } from "./attempts";
+import { chatOfNote, listChat, listChatsToContinue } from "./chats";
 import { getImage, saveImage } from "./images";
 import {
   createNote,
@@ -82,6 +83,38 @@ describe("migrations", () => {
       suggestQuestions: true,
     });
     expect((await listQuestionsForNote(old, note.id)).map((q) => q.answer)).toEqual(["Mitochondria"]);
+  });
+
+  it("gives each note's existing chat a chat of its own, messages unchanged", async () => {
+    // schema v4: chat messages belong straight to a note
+    const old = await openTestDb(migrations.slice(0, 4));
+    const topic = await createTopic(old, "Biology");
+    const cells = await createNote(old, topic.id, "Cells");
+    const empty = await createNote(old, topic.id, "No chat");
+    const insert = `INSERT INTO chat_messages (id, note_id, role, content, model, page_url, page_title, page_text, page_selection, created_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`;
+    await old.execute(insert, ["m1", cells.id, "user", "What is ATP?", null, "https://example.com/atp", "ATP", "Energy.", 1, 1000]);
+    await old.execute(insert, ["m2", cells.id, "assistant", "The cell's energy currency.", "opus", null, null, null, 0, 1000]);
+
+    await migrate(old);
+
+    const chatId = await chatOfNote(old, cells.id);
+    expect(chatId).not.toBeNull();
+    expect(await chatOfNote(old, empty.id)).toBeNull();
+    expect(await listChat(old, chatId!)).toEqual([
+      {
+        id: "m1",
+        chatId,
+        noteId: cells.id,
+        role: "user",
+        content: "What is ATP?",
+        model: null,
+        page: { url: "https://example.com/atp", title: "ATP", text: "Energy.", selection: true },
+        createdAt: 1000,
+      },
+      { id: "m2", chatId, noteId: cells.id, role: "assistant", content: "The cell's energy currency.", model: "opus", page: null, createdAt: 1000 },
+    ]);
+    expect((await listChatsToContinue(old)).map((chat) => chat.notes[0].title)).toEqual(["Cells"]);
   });
 });
 

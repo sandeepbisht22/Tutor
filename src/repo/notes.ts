@@ -2,6 +2,7 @@ import type { Db } from "../db/driver";
 import type { DocNode, Note, NoteBlock, NoteRef, NoteSummary } from "../domain/types";
 import { EMPTY_DOC, normalizeBlocks, type NormalizedDoc } from "../lib/blocks";
 import { newId } from "../lib/id";
+import { tidyChats } from "./chats";
 import { syncCoverQuestions } from "./questions";
 
 interface NoteRow {
@@ -217,8 +218,10 @@ export async function markBlockSuggested(db: Db, noteId: string, block: NoteBloc
   ]);
 }
 
-/** Deletes the note with its images and questions. */
+/** Deletes the note with its images, questions and chat. A chat it shares with other notes stays with them. */
 export async function deleteNote(db: Db, id: string): Promise<void> {
+  await db.execute(`UPDATE notes SET chat_id = NULL WHERE id = $1`, [id]);
+  await tidyChats(db);
   await db.execute(`DELETE FROM notes WHERE id = $1`, [id]);
 }
 

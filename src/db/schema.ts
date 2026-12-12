@@ -132,4 +132,23 @@ export const migrations: string[][] = [
   ],
   // v4 — the student can stop the AI writing questions from a note; on for every note, old ones included
   [`ALTER TABLE notes ADD COLUMN suggest_questions INTEGER NOT NULL DEFAULT 1`],
+
+  // v5 — a chat can be carried on from one note to others: chats become their own
+  // thing, and each note points at (at most) one. Every message keeps the note it
+  // was written on as its owner; the app moves it to another note of the chat
+  // before its own note leaves (see tidyChats). Each existing chat keeps its
+  // note's id as its own id.
+  [
+    `CREATE TABLE chats (
+      id         TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL
+    )`,
+    `ALTER TABLE notes ADD COLUMN chat_id TEXT REFERENCES chats(id) ON DELETE SET NULL`,
+    `ALTER TABLE chat_messages ADD COLUMN chat_id TEXT REFERENCES chats(id) ON DELETE CASCADE`,
+    `INSERT INTO chats (id, created_at) SELECT note_id, MIN(created_at) FROM chat_messages GROUP BY note_id`,
+    `UPDATE chat_messages SET chat_id = note_id`,
+    `UPDATE notes SET chat_id = id WHERE id IN (SELECT id FROM chats)`,
+    `CREATE INDEX idx_chat_messages_chat ON chat_messages(chat_id, created_at)`,
+    `CREATE INDEX idx_notes_chat ON notes(chat_id)`,
+  ],
 ];

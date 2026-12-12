@@ -1,7 +1,8 @@
-import { Check, Copy, FilePlus2, Globe, MessageCircle, X } from "lucide-react";
+import { ArrowRight, Check, Copy, FilePlus2, Globe, MessageCircle, MessagesSquare, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
-import type { ChatEntry, SharedPage } from "../domain/types";
+import type { ChatEntry, ChatSummary, SharedPage } from "../domain/types";
 import { isWebUrl, shortAddress } from "../web/address";
+import { ago, plural } from "./bits";
 import { markdownToHtml } from "./markdown";
 
 /** Opens a web address in the Web pane. */
@@ -116,6 +117,86 @@ export function Welcome({ topicName, noteTitle, onPick }: { topicName: string; n
       </div>
     </div>
   );
+}
+
+/** How many earlier chats are listed before "Show more". */
+const CHATS_SHOWN = 4;
+
+interface ContinueChatProps {
+  chats: ChatSummary[];
+  /** a chat is being opened */
+  busy: boolean;
+  onContinue(chatId: string): void;
+  onStartNew(): void;
+}
+
+/**
+ * Asked when a note has no chat yet and there are chats on other notes: carry
+ * one of them on here, or start a new one (typing a message does that too).
+ */
+export function ContinueChat({ chats, busy, onContinue, onStartNew }: ContinueChatProps) {
+  const [all, setAll] = useState(false);
+  const shown = all ? chats : chats.slice(0, CHATS_SHOWN);
+  const single = chats.length === 1 ? chats[0] : null;
+  return (
+    <div className="chat-welcome chat-continue">
+      <span className="chat-welcome-icon" aria-hidden="true">
+        <MessagesSquare size={20} />
+      </span>
+      <h2>{single ? `Continue your chat from ${quotedTitles(single)}?` : "Continue an earlier chat?"}</h2>
+      <p className="muted">
+        {single
+          ? "Carry it on here: the AI keeps what was said and reads this note too. Or start a new chat for this note."
+          : "You have chatted on other notes. Pick one to carry on here: the AI keeps what was said and reads this note too."}
+      </p>
+      <ul className="chat-choices" aria-label="Earlier chats">
+        {shown.map((chat) => (
+          <li key={chat.id}>
+            <button className="chat-choice" disabled={busy} onClick={() => onContinue(chat.id)}>
+              <span className="chat-choice-text">
+                <span className="chat-choice-title">{chatTitles(chat)}</span>
+                <span className="chat-choice-meta">
+                  {[topicNames(chat), plural(chat.messageCount, "message"), ago(chat.lastAt)].filter(Boolean).join(" · ")}
+                </span>
+                {chat.firstQuestion && <span className="chat-choice-quote">“{chat.firstQuestion}”</span>}
+              </span>
+              <span className="chat-choice-go" aria-hidden="true">
+                Continue
+                <ArrowRight size={14} />
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!all && chats.length > CHATS_SHOWN && (
+        <button className="btn-quiet" onClick={() => setAll(true)}>
+          Show {plural(chats.length - CHATS_SHOWN, "more chat")}
+        </button>
+      )}
+      <button className="btn" onClick={onStartNew} disabled={busy}>
+        <Plus size={14} />
+        Start a new chat
+      </button>
+    </div>
+  );
+}
+
+const noteTitle = (title: string) => title.trim() || "Untitled note";
+
+/** "Cells", or "Cells, Mitochondria +2" for a chat shared by many notes. */
+function chatTitles(chat: ChatSummary): string {
+  const names = chat.notes.slice(0, 2).map((note) => noteTitle(note.title));
+  const rest = chat.notes.length - names.length;
+  return `${names.join(", ")}${rest > 0 ? ` +${rest}` : ""}` || "A chat";
+}
+
+function quotedTitles(chat: ChatSummary): string {
+  const names = chat.notes.map((note) => `“${noteTitle(note.title)}”`);
+  return names.length <= 2 ? names.join(" and ") || "another note" : `${names[0]} and ${names.length - 1} other notes`;
+}
+
+function topicNames(chat: ChatSummary): string {
+  return [...new Set(chat.notes.map((note) => note.topicName))].join(", ");
 }
 
 export function NoModel({ onOpenSettings }: { onOpenSettings(): void }) {

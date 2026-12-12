@@ -74,6 +74,85 @@
   }
 }
 
+/* a chat carried on across notes: which other notes it belongs to */
+.chat-shared {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 220px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  background: var(--tag-blue-bg);
+  color: var(--tag-blue-ink);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 22px;
+}
+
+.chat-shared svg {
+  flex: none;
+}
+
+.chat-shared-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* narrower: the note's name stays, "Shared with" goes; narrowest: the link icon alone (its title says with what) */
+@container chat (max-width: 520px) {
+  .chat-shared-lead {
+    display: none;
+  }
+}
+
+@container chat (max-width: 340px) {
+  .chat-shared {
+    padding: 0 6px;
+  }
+
+  .chat-shared-text {
+    display: none;
+  }
+}
+
+/* the button whose question is open below the bar */
+.chat-bar .icon-btn[aria-expanded="true"] {
+  background: var(--press);
+  color: var(--ink);
+}
+
+/* asking before a chat is cleared or left: a strip under the bar */
+.chat-confirm {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 12px 9px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-2);
+  font-size: 13px;
+  line-height: 1.45;
+  animation: fade-in 160ms ease-out;
+}
+
+.chat-confirm p {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-confirm-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  margin-left: auto;
+}
+
 .chat-scroll {
   flex: 1;
   min-height: 0;
@@ -384,6 +463,102 @@
 
 .chat-starter:active {
   transform: scale(0.97);
+}
+
+/* ---------- carrying on an earlier chat ---------- */
+
+.chat-continue {
+  max-width: 480px;
+}
+
+.chat-choices {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  margin: 8px 0 4px;
+  text-align: left;
+}
+
+.chat-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chat-choice:hover:not(:disabled) {
+    border-color: var(--line-strong);
+    background: var(--paper-2);
+  }
+
+  .chat-choice:hover:not(:disabled) .chat-choice-go {
+    color: var(--ink);
+  }
+}
+
+.chat-choice:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.chat-choice:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.chat-choice-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chat-choice-title {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-choice-meta {
+  overflow: hidden;
+  color: var(--graphite);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-choice-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 3px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.chat-choice-go {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--graphite);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: color 140ms ease;
 }
 
 /* ---------- writing a message ---------- */

@@ -1,13 +1,15 @@
-import { ArrowUp, Eraser, RotateCcw, Square } from "lucide-react";
+import { ArrowUp, Eraser, Link2, MessageSquarePlus, RotateCcw, Square } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { buildChatMessages, chatBudget, modelLabel } from "../ai/chat";
-import type { ChatEntry, DocNode, SharedPage } from "../domain/types";
+import { buildChatMessages, chatBudget, modelLabel, type OtherNote } from "../ai/chat";
+import type { Db } from "../db/driver";
+import type { ChatEntry, ChatSummary, DocNode, NoteRef, SharedPage } from "../domain/types";
 import { streamReply } from "../llm/stream";
-import { addChatEntry, clearChat, listChat } from "../repo/chats";
+import { addChatEntry, chatOfNote, continueChat, leaveChat, listChat, listChatsToContinue, otherNotesInChat, startChat } from "../repo/chats";
+import { getNote } from "../repo/notes";
 import { firstUrl, isLocalAddress, shortAddress } from "../web/address";
 import { defaultQuestion } from "../web/browserView";
 import { errorText, useApp } from "./app";
-import { AttachedPage, Answer, Markdown, NoModel, PageCard, Welcome, type OpenLink } from "./ChatParts";
+import { AttachedPage, Answer, ContinueChat, Markdown, NoModel, PageCard, Welcome, type OpenLink } from "./ChatParts";
 
 interface Props {
   noteId: string;
@@ -48,14 +50,65 @@ interface Reading {
   address: string;
 }
 
+/** What the chat pane shows for a note. */
+interface LoadedChat {
+  /** null until the note's first message, or until it carries on an earlier chat */
+  chatId: string | null;
+  entries: ChatEntry[];
+  /** the other notes this chat is shared with */
+  sharedWith: NoteRef[];
+  /** earlier chats on other notes, offered while this note's chat is empty */
+  earlier: ChatSummary[];
+}
+
+async function loadChat(db: Db, noteId: string): Promise<LoadedChat> {
+  const chatId = await chatOfNote(db, noteId);
+  const entries = chatId ? await listChat(db, chatId) : [];
+  const sharedWith = chatId ? await otherNotesInChat(db, noteId) : [];
+  const earlier = entries.length === 0 ? (await listChatsToContinue(db)).filter((chat) => chat.id !== chatId) : [];
+  return { chatId, entries, sharedWith, earlier };
+}
+
+/**
+ * The other notes of a shared chat as they read now, for the model: their text
+ * when it has room for it, otherwise just their titles. A note that cannot be
+ * read goes by its title.
+ */
+async function readOtherNotes(db: Db, others: NoteRef[], withText: boolean): Promise<OtherNote[]> {
+  if (!withText) return others.map((other) => ({ title: other.title }));
+  return Promise.all(
+    others.map(async (other) => {
+      const loaded = await getNote(db, other.id).catch(() => null);
+      return loaded ? { title: loaded.title, doc: loaded.doc } : { title: other.title };
+    }),
+  );
+}
+
+const titleOf = (note: NoteRef) => `“${note.title.trim() || "Untitled note"}”`;
+
+/** “Cells”, “Cells” and “Atoms”, or “Cells” and 2 other notes. */
+function noteNames(notes: NoteRef[]): string {
+  if (notes.length <= 2) return notes.map(titleOf).join(" and ");
+  return `${titleOf(notes[0])} and ${notes.length - 1} other notes`;
+}
+
 /**
  * Chatting about a note while writing it. The model sees the note as it is at
- * the moment of each question, and every exchange is kept with the note.
+ * the moment of each question. A chat can be carried on from one note to
+ * others: a note without a chat offers the earlier ones.
  */
 export function NoteChat(props: Props) {
   const { noteId, topicName, hidden = false, getNote, onAddToNote, onOpenSettings, onOpenLink, readLink, offer, leading, trailing } = props;
   const { db, settings, getProvider } = useApp();
   const [entries, setEntries] = useState<ChatEntry[] | null>(null);
+  /** the note's chat, kept outside React state so an answer still being written is saved to it */
+  const chatId = useRef<string | null>(null);
+  const [sharedWith, setSharedWith] = useState<NoteRef[]>([]);
+  const [earlier, setEarlier] = useState<ChatSummary[]>([]);
+  /** the student chose a new chat over the earlier ones (asked again next time the note opens) */
+  const [freshStart, setFreshStart] = useState(false);
+  /** an earlier chat is being carried on here */
+  const [joining, setJoining] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -74,16 +127,23 @@ export function NoteChat(props: Props) {
   const stick = useRef(true);
   const field = useRef<HTMLTextAreaElement>(null);
 
+  const show = useCallback((loaded: LoadedChat) => {
+    chatId.current = loaded.chatId;
+    setEntries(loaded.entries);
+    setSharedWith(loaded.sharedWith);
+    setEarlier(loaded.earlier);
+  }, []);
+
   useEffect(() => {
     let active = true;
     setEntries(null);
-    listChat(db, noteId)
-      .then((loaded) => active && setEntries(loaded))
+    loadChat(db, noteId)
+      .then((loaded) => active && show(loaded))
       .catch((problem: unknown) => active && setError(errorText(problem)));
     return () => {
       active = false;
     };
-  }, [db, noteId]);
+  }, [db, noteId, show]);
 
   // which model will answer, shown in the bar; null = no AI model available
   useEffect(() => {
@@ -134,6 +194,8 @@ export function NoteChat(props: Props) {
       // the note was closed while the question was being saved
       if (!alive.current) return;
       setError(null);
+      const chat = chatId.current;
+      if (chat === null) return; // a question is always saved to a chat first
       // made before anything is awaited, so leaving the note always stops this answer
       const run = new AbortController();
       controller.current = run;
@@ -149,8 +211,10 @@ export function NoteChat(props: Props) {
         setPending({ text: "" });
         const note = getNote();
         const budget = chatBudget(provider.kind);
+        const otherNotes = await readOtherNotes(db, sharedWith, budget.otherNotesChars > 0);
+        if (run.signal.aborted) return;
         const messages = buildChatMessages({
-          context: { topicName, noteTitle: note.title, noteDoc: note.doc },
+          context: { topicName, noteTitle: note.title, noteDoc: note.doc, otherNotes },
           history: history.map((entry) => ({ role: entry.role, content: entry.content, page: entry.page })),
           budget,
         });
@@ -162,13 +226,15 @@ export function NoteChat(props: Props) {
             setPending({ text });
           },
         });
-        const saved = await addChatEntry(db, { noteId, role: "assistant", content: reply, model: label });
+        const saved = await addChatEntry(db, { chatId: chat, noteId, role: "assistant", content: reply, model: label });
         setEntries((current) => [...(current ?? []), saved]);
       } catch (problem) {
         if (run.signal.aborted) {
           // Stopped: keep what was written so far.
           if (label !== null && partial.current.trim() !== "") {
-            const saved = await addChatEntry(db, { noteId, role: "assistant", content: partial.current, model: label }).catch(() => null);
+            const saved = await addChatEntry(db, { chatId: chat, noteId, role: "assistant", content: partial.current, model: label }).catch(
+              () => null,
+            );
             if (saved) setEntries((current) => [...(current ?? []), saved]);
           }
         } else {
@@ -179,7 +245,7 @@ export function NoteChat(props: Props) {
         setPending(null);
       }
     },
-    [db, getNote, getProvider, noteId, topicName],
+    [db, getNote, getProvider, noteId, topicName, sharedWith],
   );
 
   /** Open an address from a message and read it. Null when the student stopped it. */
@@ -219,7 +285,10 @@ export function NoteChat(props: Props) {
         return;
       }
       const content = typed || defaultQuestion(shared?.selection ?? false);
-      const entry = await addChatEntry(db, { noteId, role: "user", content, page: shared });
+      // the first message starts the note's own chat (not continuing an earlier one is choosing a new one)
+      const chat = chatId.current ?? (await startChat(db, noteId));
+      chatId.current = chat;
+      const entry = await addChatEntry(db, { chatId: chat, noteId, role: "user", content, page: shared });
       const history = [...entries, entry];
       setEntries(history);
       await answer(history);
@@ -256,56 +325,115 @@ export function NoteChat(props: Props) {
     }
   };
 
+  /** Clear the chat, or for a shared one, leave it to the other notes. Either way this note starts afresh. */
   const clear = async () => {
     setConfirmClear(false);
+    if (busy.current) return;
+    busy.current = true;
     try {
-      await clearChat(db, noteId);
-      setEntries([]);
+      await leaveChat(db, noteId);
+      show(await loadChat(db, noteId));
+      setFreshStart(true);
       setError(null);
     } catch (problem) {
       setError(errorText(problem));
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  /** Carry an earlier chat on in this note. */
+  const join = async (id: string) => {
+    if (busy.current) return;
+    busy.current = true;
+    setJoining(true);
+    setError(null);
+    try {
+      await continueChat(db, noteId, id);
+      stick.current = true;
+      show(await loadChat(db, noteId));
+      field.current?.focus();
+    } catch (problem) {
+      setError(errorText(problem));
+    } finally {
+      busy.current = false;
+      setJoining(false);
     }
   };
 
   const last = entries?.at(-1);
   const canRetry = error !== null && last?.role === "user" && !pending;
   const empty = entries !== null && entries.length === 0 && !pending && !reading;
+  const shared = sharedWith.length > 0;
+  const asking = empty && earlier.length > 0 && !freshStart;
 
   return (
     <section className="chat" aria-label="Chat" hidden={hidden}>
       <div className="chat-bar">
         {leading}
         <span className="spacer" />
+        {shared && (
+          <span className="chat-shared" title={`This chat is shared with ${noteNames(sharedWith)}. What you ask here shows there too.`}>
+            <Link2 size={13} aria-hidden="true" />
+            <span className="chat-shared-text">
+              <span className="chat-shared-lead">Shared with </span>
+              {sharedWith.length === 1 ? titleOf(sharedWith[0]) : `${sharedWith.length} notes`}
+            </span>
+          </span>
+        )}
         {model && (
           <span className="chat-model" title="The model that answers. Change it in Settings, AI help.">
             {model}
           </span>
         )}
-        {confirmClear ? (
-          <span className="inline-confirm">
-            Clear this chat?
-            <button className="btn-danger" onClick={() => void clear()}>
-              Clear
+        {entries !== null && entries.length > 0 && (
+          <button
+            className="icon-btn"
+            aria-label={shared ? "New chat for this note" : "Clear chat"}
+            title={shared ? "New chat for this note" : "Clear chat"}
+            aria-expanded={confirmClear}
+            disabled={pending !== null || reading !== null}
+            onClick={() => setConfirmClear(!confirmClear)}
+          >
+            {shared ? <MessageSquarePlus size={15} /> : <Eraser size={15} />}
+          </button>
+        )}
+        {trailing}
+      </div>
+
+      {/* under the bar, where a narrow chat still has room to say what happens */}
+      {confirmClear && (
+        <div className="chat-confirm" role="group" aria-label={shared ? "New chat for this note" : "Clear chat"}>
+          <p>
+            {shared
+              ? `Start a new chat for this note? This one stays with ${noteNames(sharedWith)}.`
+              : "Clear this chat? Its messages are deleted."}
+          </p>
+          <span className="chat-confirm-actions">
+            <button className={shared ? "btn-primary" : "btn-danger"} onClick={() => void clear()}>
+              {shared ? "New chat" : "Clear"}
             </button>
             <button className="btn-quiet" onClick={() => setConfirmClear(false)}>
               Keep it
             </button>
           </span>
-        ) : (
-          entries !== null &&
-          entries.length > 0 && (
-            <button className="icon-btn" aria-label="Clear chat" title="Clear chat" disabled={pending !== null || reading !== null} onClick={() => setConfirmClear(true)}>
-              <Eraser size={15} />
-            </button>
-          )
-        )}
-        {trailing}
-      </div>
+        </div>
+      )}
 
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-thread">
           {empty && model === null ? (
             <NoModel onOpenSettings={onOpenSettings} />
+          ) : asking ? (
+            <ContinueChat
+              chats={earlier}
+              busy={joining}
+              onContinue={(id) => void join(id)}
+              onStartNew={() => {
+                setFreshStart(true);
+                field.current?.focus();
+              }}
+            />
           ) : empty ? (
             <Welcome topicName={topicName} noteTitle={getNote().title} onPick={(text) => void send(text)} />
           ) : (

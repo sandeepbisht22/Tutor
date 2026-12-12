@@ -1,6 +1,7 @@
 import type { Db } from "../db/driver";
 import type { Topic, TopicCounts, TopicNode } from "../domain/types";
 import { newId } from "../lib/id";
+import { tidyChats } from "./chats";
 
 interface TopicRow {
   id: string;
@@ -54,8 +55,19 @@ export async function renameTopic(db: Db, id: string, name: string): Promise<voi
   ]);
 }
 
-/** Deletes the topic with all its sub-topics, notes and questions (foreign keys cascade). */
+/**
+ * Deletes the topic with all its sub-topics, notes and questions (foreign keys
+ * cascade). A chat its notes share with notes elsewhere stays with those.
+ */
 export async function deleteTopic(db: Db, id: string): Promise<void> {
+  await db.execute(
+    `WITH RECURSIVE subtree(id) AS (
+       SELECT $1 UNION ALL SELECT t.id FROM topics t JOIN subtree s ON t.parent_id = s.id
+     )
+     UPDATE notes SET chat_id = NULL WHERE topic_id IN (SELECT id FROM subtree)`,
+    [id],
+  );
+  await tidyChats(db);
   await db.execute(`DELETE FROM topics WHERE id = $1`, [id]);
 }
 
