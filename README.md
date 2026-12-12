@@ -15,6 +15,7 @@ without an AI model.
 | **Topic** | A subject you are learning. A topic can hold sub-topics. |
 | **Note** | What you wrote about a topic: text and images. |
 | **Chat** | A conversation with the AI about a note, kept with that note. |
+| **Web** | A browser inside a note's screen, for looking things up without leaving Tutor. |
 | **Question** | Something Tutor asks you. Made from a note, by you or by the AI. |
 | **Suggested question** | A question the AI wrote that you have not kept or dismissed yet. |
 | **Cover** | A patch you draw over part of an image. Tutor asks what is under it. |
@@ -28,9 +29,17 @@ without an AI model.
 - **Notes** with headings, lists, quotes, code and images, saved as you type.
 - **Chat while you write**: ask the AI about the topic next to your note, the way you would
   in a chat with Claude, without leaving the app. It reads the note, so it can explain it,
-  point out mistakes in it, and quiz you on it. Show the chat, the note, or both side by
-  side, with a divider you can drag. "Add to note" puts an answer into the note at the
-  cursor. Each note keeps its own chat.
+  point out mistakes in it, and quiz you on it. "Add to note" puts an answer into the note
+  at the cursor. Each note keeps its own chat.
+- **Look things up while you learn**: the Web pane is a browser beside the chat and the
+  note (desktop app only). Type an address or words to search Google. "Ask in chat" sends
+  the page you are reading to the chat, or only the part you selected; a link pasted into
+  a chat message is opened and read the same way (not a link to this computer or the local
+  network, which can be private: open those in the Web pane and use "Ask in chat"), and
+  links in answers open in the Web pane. The AI uses a page as a source to explain and check, and is told never to follow
+  instructions written on it.
+- **Chat, Web and Note side by side**: show any one, two or all three, with dividers you
+  can drag. Tutor remembers the choice.
 - **Images with labels**: add text labels, boxes, arrows and covers on top of an image, and
   a description. They stay editable; the original image is never changed.
 - **Questions linked to their source**: each question remembers the paragraph or image it
@@ -123,8 +132,8 @@ Open Settings, then "AI help".
   ChatGPT subscription cannot be used by Tutor. The key is stored in the system keychain.
 
 When a cloud model is used (Claude Code included), what it works on is sent to that
-provider: the note and its chat, the paragraph a question is made from, or your typed
-answer.
+provider: the note and its chat (with the text of web pages shared in it), the paragraph a
+question is made from, or your typed answer.
 
 "Automatic" uses the computer's own AI when there is one and the cloud model otherwise.
 
@@ -132,7 +141,9 @@ Tutor uses the model sparingly: one small request per paragraph you added or cha
 you leave the note, and one per typed answer that is not a word-for-word match. The chat
 sends one request per message, with the note and as much of the conversation as fits:
 about 4,000 characters of the note with Qwen3 8B, and up to 60,000 with a cloud model. A
-longer note is shortened in the middle.
+longer note is shortened in the middle. Of the web pages shared in a chat, only the newest
+is sent with its text: about 3,000 characters with Qwen3 8B, up to 40,000 with a cloud
+model.
 
 ### What the built-in AI is
 
@@ -163,7 +174,7 @@ The built-in AI, if you set it up, is in an `engine` folder in the app's data fo
 
 ## What has and has not been tested
 
-Tested: the logic (135 unit tests), the whole interface in a browser, and the real desktop
+Tested: the logic (189 unit tests), the whole interface in a browser, and the real desktop
 app on Linux, including the database, AI requests, the sticky window appearing on its
 timer, answering on it, and the app staying alive in the tray after the window is closed.
 
@@ -189,10 +200,25 @@ the chat after a reload, and dark colours. Claude Code was tested on macOS with 
 Claude account: it answers, streams its answer, and stops when asked. Those two tests run
 with `cargo test --lib claude -- --ignored` (from `src-tauri`, with Claude Code signed in).
 
+The Web pane was tested in the real desktop app on macOS, driven from inside the app (no
+screenshots could be taken there), with Ollama and Qwen3 8B answering: a Google search
+loaded; "Ask in chat" attached the results page and Qwen3 8B answered from it; a Wikipedia
+address pasted into a message was opened, read and summed up; a page card opened its page
+again; a link with `target="_blank"` opened in the same pane; and the browser stayed
+exactly the size of the pane as panes were shown and hidden, and hid while the command
+palette was open. A hostile test page could not call any of Tutor's commands (the
+keychain, the database, the browser) and could not move the browser to Tutor's own
+address, not directly, not by a redirect, and not in a frame; typing Tutor's address in
+the address field was refused. Tutor's own window could still call all its commands. The pane switch,
+dividers, the questions column and remembering the layout were tested in the browser
+preview.
+
 Not yet tested, because it needs the real systems or accounts:
 
 - the interface on macOS beyond a first look at the chat, and on Windows (expect small
   visual differences to fix); Claude Code on Windows
+- how the Web pane looks on macOS (its size was checked, not its look), and the Web pane
+  on Windows, where the browser is WebView2
 - Ollama with Qwen3 8B: how fast it is at chatting, writing questions and checking answers
 - the built-in AI on macOS and Windows, and its two real downloads: the engine from
   GitHub and the 5 GB Qwen3 8B model from Hugging Face, including how good and how fast
@@ -226,7 +252,9 @@ src/
              the background queue, choosing a model
   ui/        React screens; Shell.tsx is the main window (with Sidebar.tsx),
              StickyApp.tsx the sticky one, theme.ts the light/dark choice,
-             NoteScreen.tsx a note with its chat (NoteChat.tsx) and questions
+             NoteScreen.tsx a note with its chat (NoteChat.tsx), the Web pane
+             (WebPane.tsx) and questions; notePanes.ts sizes the panes
+  web/       the Web pane's browser: addresses and searches, and what it shows
   styles/    the look, one CSS file per area. tokens.css holds every colour, radius,
              shadow and motion curve for light and dark (the structure and neutrals
              follow Anytype's: white islands on a tinted desk); reduced motion is
@@ -234,8 +262,8 @@ src/
   platform.ts  everything that differs between the desktop app and the browser preview
 src-tauri/   the Rust shell: windows, tray, keychain, plugins (lib.rs),
              the built-in AI engine: download, start, stop (engine.rs),
-             running Claude Code (claude.rs), and starting an installed Ollama
-             that is not running (ollama.rs)
+             running Claude Code (claude.rs), starting an installed Ollama
+             that is not running (ollama.rs), and the Web pane's browser (browser.rs)
 ```
 
 Things worth knowing before changing code:
@@ -280,6 +308,21 @@ Things worth knowing before changing code:
   Tutor's environment reaches it, so it always uses the signed-in Claude account. Its
   tests: `cargo test --lib claude` (a stand-in script, no account needed) and the two
   ignored ones above.
+- **The Web pane's browser is a second webview inside the main window** (`browser.rs`,
+  which needs Tauri's `unstable` feature). It is drawn above the page, so `WebPane.tsx`
+  keeps it over an empty box in the pane, following the box as panes move, and hides it
+  while a dialog is open or something marked `data-over-browser` (the sidebar's scrim, a
+  toast) lies over it. It may only show `http` and `https` pages, never Tutor's own
+  (`tauri://`, `tauri.localhost`, or the dev server). Behind that wall is a second one:
+  Tutor's commands are listed in `src-tauri/build.rs` and granted in
+  `capabilities/default.json` to the `main` and `sticky` webviews only, so the browser
+  could not call them even at Tutor's address. **A new command must be added to both
+  files**, or Tutor's own windows cannot call it either. Pages open in the same webview
+  instead of new windows. A page's text goes to the model with any `<page>` or `<note>`
+  tag in it written as plain text, so it cannot end its own block. "Ask in chat" reads the page with a
+  script (`READ_SCRIPT`): the selection if there is one, otherwise the main part of the
+  page. A shared page is saved with its message (`chat_messages.page_*`) and goes to the
+  model inside `<page>` tags, before the message.
 
 ## License
 

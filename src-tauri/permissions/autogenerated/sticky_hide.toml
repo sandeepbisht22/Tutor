@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sticky-hide"
+description = "Enables the sticky_hide command without any pre-configured scope."
+commands.allow = ["sticky_hide"]
+
+[[permission]]
+identifier = "deny-sticky-hide"
+description = "Denies the sticky_hide command without any pre-configured scope."
+commands.deny = ["sticky_hide"]

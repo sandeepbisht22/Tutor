@@ -24,7 +24,7 @@
   border-bottom: 1px solid var(--line);
 }
 
-/* Chat / Note / Both: the app's segmented control, a size smaller for a toolbar */
+/* Chat, Web and Note: the app's segmented control, a size smaller for a toolbar */
 .view-switch {
   flex: none;
   flex-wrap: nowrap;
@@ -39,8 +39,13 @@
   font-size: 13px;
 }
 
+/* each is a toggle; the last pane shown cannot be hidden */
+.view-switch .segment[aria-disabled="true"] {
+  cursor: default;
+}
+
 /* in a narrow chat the switch keeps only its icons */
-@container chat (max-width: 340px) {
+@container chat (max-width: 400px) {
   .chat-bar .view-switch .segment {
     gap: 0;
     padding: 0 7px;
@@ -97,6 +102,14 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   animation: chat-in 220ms var(--ease-out);
+}
+
+/* a message and the page it was sent with */
+.chat-turn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
 }
 
 .chat-msg.is-assistant {
@@ -401,6 +414,10 @@
   box-shadow: 0 0 0 3px var(--blue-soft);
 }
 
+.chat-field {
+  flex-wrap: wrap;
+}
+
 .chat-field textarea {
   flex: 1;
   min-height: 26px;
@@ -456,7 +473,87 @@
   text-align: center;
 }
 
-/* ---------- the line between the chat and the note ---------- */
+/* ---------- a web page with a message ---------- */
+
+.chat-page,
+.chat-attached {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--graphite);
+  text-align: left;
+}
+
+.chat-page {
+  max-width: min(85%, 380px);
+  animation: chat-in 220ms var(--ease-out);
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.chat-page:active {
+  transform: scale(0.98);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chat-page:hover {
+    border-color: var(--line-strong);
+    background: var(--paper-2);
+  }
+}
+
+.chat-page svg,
+.chat-attached > svg {
+  flex: none;
+}
+
+.chat-page-text {
+  display: grid;
+  min-width: 0;
+}
+
+.chat-page-title,
+.chat-page-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-page-title {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.chat-page-meta {
+  color: var(--pencil);
+  font-size: 11.5px;
+}
+
+/* in the message box, above what is being typed */
+.chat-attached {
+  flex: 1 0 100%;
+  margin: 0 0 4px -7px;
+  padding: 5px 4px 5px 10px;
+  border-color: transparent;
+  background: var(--paper-3);
+  animation: fade-in 160ms ease-out;
+}
+
+.chat-attached .icon-btn {
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+}
+
+/* ---------- the lines between the panes ---------- */
 
 .note-divider {
   position: relative;

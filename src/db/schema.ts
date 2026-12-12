@@ -123,4 +123,11 @@ export const migrations: string[][] = [
     )`,
     `CREATE INDEX idx_chat_messages_note ON chat_messages(note_id, created_at)`,
   ],
+  // v3 — a web page the student shared with a chat message
+  [
+    `ALTER TABLE chat_messages ADD COLUMN page_url TEXT`,
+    `ALTER TABLE chat_messages ADD COLUMN page_title TEXT`,
+    `ALTER TABLE chat_messages ADD COLUMN page_text TEXT`,
+    `ALTER TABLE chat_messages ADD COLUMN page_selection INTEGER NOT NULL DEFAULT 0`,
+  ],
 ];

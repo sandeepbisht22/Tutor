@@ -8,6 +8,8 @@
 //   - the built-in AI engine (engine.rs), and starting Ollama when it is
 //     installed but not running (ollama.rs)
 //   - Claude through the Claude Code program, for the user's Claude plan (claude.rs)
+//   - a web browser inside the main window, beside the chat and the note (browser.rs)
+mod browser;
 mod claude;
 mod engine;
 mod ollama;
@@ -205,6 +207,11 @@ pub fn run() {
         .manage(claude::ClaudeRuns::default())
         .manage(ollama::Ollama::default())
         .invoke_handler(tauri::generate_handler![
+            browser::browser_open,
+            browser::browser_place,
+            browser::browser_hide,
+            browser::browser_go,
+            browser::browser_read,
             claude::claude_code_status,
             claude::claude_code_run,
             claude::claude_code_cancel,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ollama-start"
+description = "Enables the ollama_start command without any pre-configured scope."
+commands.allow = ["ollama_start"]
+
+[[permission]]
+identifier = "deny-ollama-start"
+description = "Denies the ollama_start command without any pre-configured scope."
+commands.deny = ["ollama_start"]

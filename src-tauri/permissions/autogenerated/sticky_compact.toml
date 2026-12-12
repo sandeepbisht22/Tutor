@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sticky-compact"
+description = "Enables the sticky_compact command without any pre-configured scope."
+commands.allow = ["sticky_compact"]
+
+[[permission]]
+identifier = "deny-sticky-compact"
+description = "Denies the sticky_compact command without any pre-configured scope."
+commands.deny = ["sticky_compact"]

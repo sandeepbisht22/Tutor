@@ -267,7 +267,7 @@ export function Shell() {
             }}
           />
         )}
-        {narrow && drawer && <div className="scrim" onClick={dismissDrawer} />}
+        {narrow && drawer && <div className="scrim" data-over-browser onClick={dismissDrawer} />}
 
         <div className="workspace" inert={sidebarShown && narrow}>
           {withSidebar && (
@@ -321,7 +321,7 @@ export function Shell() {
         {searching && <CommandPalette tree={tree} ready={ready} go={go} onClose={() => setSearching(false)} />}
 
         {notice && (
-          <div className="toast" role="alert">
+          <div className="toast" role="alert" data-over-browser>
             <Info size={16} aria-hidden="true" />
             <span>{notice}</span>
             <button className="btn-quiet" onClick={() => setNotice(null)}>

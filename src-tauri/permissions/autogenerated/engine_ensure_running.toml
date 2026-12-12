@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-engine-ensure-running"
+description = "Enables the engine_ensure_running command without any pre-configured scope."
+commands.allow = ["engine_ensure_running"]
+
+[[permission]]
+identifier = "deny-engine-ensure-running"
+description = "Denies the engine_ensure_running command without any pre-configured scope."
+commands.deny = ["engine_ensure_running"]

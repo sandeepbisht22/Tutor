@@ -25,7 +25,8 @@ export type TutorEvent =
   | "tutor://practising" // payload: boolean — a practice session is open in the main window
   | "tutor://tick" // sent by the desktop shell every 15 s to the sticky window
   | "tutor://pause-stickies" // payload: minutes — chosen from the tray menu
-  | "tutor://engine-progress"; // payload: EngineProgress — while the built-in AI is being downloaded
+  | "tutor://engine-progress" // payload: EngineProgress — while the built-in AI is being downloaded
+  | "browser-state"; // payload: BrowserState — sent by the desktop shell as the Web pane's page changes
 
 const channel = !desktop && typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("tutor") : null;
 
@@ -226,3 +227,44 @@ export async function ollamaStart(): Promise<OllamaState> {
   if (!desktop) return "missing";
   return invoke<OllamaState>("ollama_start");
 }
+
+// ---------- the browser in the Web pane (desktop app only) ----------
+
+/** Where the browser is. Each event sets only the fields that changed. */
+export interface BrowserState {
+  url: string;
+  title?: string;
+  loading?: boolean;
+}
+
+/** The text of the page being shown, or of the part the student selected. */
+export interface PageText {
+  url: string;
+  title: string;
+  text: string;
+  selection: boolean;
+}
+
+/** The browser preview cannot show other websites inside Tutor; only the desktop app has a browser. */
+export const browserAvailable = desktop;
+
+/** Open a web page (http or https only) in the browser, creating the browser the first time. */
+export const browserOpen = (url: string) => invoke<void>("browser_open", { url });
+/**
+ * Placing and hiding are sent one after another, never side by side: the shell
+ * runs each command on its own, and a hide overtaken by an earlier place would
+ * leave the browser over a dialog.
+ */
+let browserMoves: Promise<unknown> = Promise.resolve();
+function inTurn<T>(move: () => Promise<T>): Promise<T> {
+  const result = browserMoves.then(move, move);
+  browserMoves = result.catch(() => undefined);
+  return result;
+}
+
+/** Put the browser over a box of the window, in CSS pixels, and show it. False when there is no browser yet. */
+export const browserPlace = (box: { x: number; y: number; width: number; height: number }) =>
+  inTurn(() => invoke<boolean>("browser_place", { ...box }));
+export const browserHide = () => inTurn(() => invoke<void>("browser_hide"));
+export const browserGo = (to: "back" | "forward" | "reload") => invoke<void>("browser_go", { to });
+export const browserRead = () => invoke<PageText>("browser_read");

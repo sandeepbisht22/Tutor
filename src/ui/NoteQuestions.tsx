@@ -29,12 +29,14 @@ interface Props {
   /** above 0: open the form for a new question about the paragraph the cursor is in */
   askToken: number;
   onAskHandled(): void;
+  /** laid over the pane beside it, when there is no room for a column of its own */
+  overlay?: boolean;
 }
 
 type Form = { mode: "new"; source: CurrentBlock | null; linked: boolean } | { mode: "edit"; id: string } | null;
 
 /** The panel beside a note: the questions made from it, and the AI's suggestions. */
-export function NoteQuestions({ noteId, topicId, savedAt, getCurrentBlock, getDoc, flushNote, onSuggest, askToken, onAskHandled }: Props) {
+export function NoteQuestions({ noteId, topicId, savedAt, getCurrentBlock, getDoc, flushNote, onSuggest, askToken, onAskHandled, overlay = false }: Props) {
   const { db, settings, getProvider, changed } = useApp();
   const questions = useLoad((database) => listQuestionsForNote(database, noteId), [noteId, savedAt]) ?? [];
   const [form, setForm] = useState<Form>(null);
@@ -73,7 +75,7 @@ export function NoteQuestions({ noteId, topicId, savedAt, getCurrentBlock, getDo
   const working = queue.running === noteId || queue.waiting.includes(noteId);
 
   return (
-    <aside className="note-questions" aria-label="Questions from this note">
+    <aside className={`note-questions${overlay ? " is-over" : ""}`} aria-label="Questions from this note">
       <header className="panel-head">
         <h2>Questions from this note</h2>
         {kept.length > 0 && <span className="panel-count">{kept.length}</span>}

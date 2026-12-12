@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-total-memory-gb"
+description = "Enables the total_memory_gb command without any pre-configured scope."
+commands.allow = ["total_memory_gb"]
+
+[[permission]]
+identifier = "deny-total-memory-gb"
+description = "Denies the total_memory_gb command without any pre-configured scope."
+commands.deny = ["total_memory_gb"]

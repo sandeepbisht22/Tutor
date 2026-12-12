@@ -1,11 +1,13 @@
-import { ArrowUp, Check, Copy, Eraser, FilePlus2, MessageCircle, RotateCcw, Square } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { ArrowUp, Eraser, RotateCcw, Square } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { buildChatMessages, chatBudget, modelLabel } from "../ai/chat";
-import type { ChatEntry, DocNode } from "../domain/types";
+import type { ChatEntry, DocNode, SharedPage } from "../domain/types";
 import { streamReply } from "../llm/stream";
 import { addChatEntry, clearChat, listChat } from "../repo/chats";
+import { firstUrl, isLocalAddress, shortAddress } from "../web/address";
+import { defaultQuestion } from "../web/browserView";
 import { errorText, useApp } from "./app";
-import { markdownToHtml } from "./markdown";
+import { AttachedPage, Answer, Markdown, NoModel, PageCard, Welcome, type OpenLink } from "./ChatParts";
 
 interface Props {
   noteId: string;
@@ -17,7 +19,13 @@ interface Props {
   /** put an answer into the note */
   onAddToNote(markdown: string): void;
   onOpenSettings(): void;
-  /** controls at the start of the bar (the Chat / Note / Both switch) */
+  /** a web link from an answer or a shared page: opened in the Web pane */
+  onOpenLink: OpenLink;
+  /** open an address from a message in the Web pane and read it; left out where there is no browser */
+  readLink?: (url: string, signal: AbortSignal) => Promise<SharedPage>;
+  /** a page from the Web pane's "Ask in chat", to go with the next message */
+  offer?: PageOffer | null;
+  /** controls at the start of the bar (the pane switch) */
   leading?: ReactNode;
   /** controls at the end of the bar */
   trailing?: ReactNode;
@@ -28,11 +36,24 @@ interface Pending {
   text: string;
 }
 
+/** A page offered to the chat; a new key offers it again. */
+export interface PageOffer {
+  page: SharedPage;
+  key: number;
+}
+
+/** A message waiting while the page its address leads to is opened and read. */
+interface Reading {
+  text: string;
+  address: string;
+}
+
 /**
  * Chatting about a note while writing it. The model sees the note as it is at
  * the moment of each question, and every exchange is kept with the note.
  */
-export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNote, onOpenSettings, leading, trailing }: Props) {
+export function NoteChat(props: Props) {
+  const { noteId, topicName, hidden = false, getNote, onAddToNote, onOpenSettings, onOpenLink, readLink, offer, leading, trailing } = props;
   const { db, settings, getProvider } = useApp();
   const [entries, setEntries] = useState<ChatEntry[] | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -40,9 +61,14 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
   const [draft, setDraft] = useState("");
   const [model, setModel] = useState<string | null | undefined>(undefined);
   const [confirmClear, setConfirmClear] = useState(false);
+  /** the page that goes with the next message */
+  const [attached, setAttached] = useState<SharedPage | null>(null);
+  const [reading, setReading] = useState<Reading | null>(null);
   const controller = useRef<AbortController | null>(null);
   /** a message is being sent or answered: set at once, before React shows it, so a double click sends once */
   const busy = useRef(false);
+  /** false once the note is closed: nothing new starts after that */
+  const alive = useRef(true);
   const partial = useRef("");
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -69,13 +95,26 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
   }, [getProvider, settings.aiMode, settings.cloudProvider, settings.cloudModel]);
 
   // leaving the note stops an answer that is still being written
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      controller.current?.abort();
+    };
+  }, []);
+
+  // "Ask in chat" in the Web pane: the page waits in the message box for the question
+  useEffect(() => {
+    if (!offer) return;
+    setAttached(offer.page);
+    field.current?.focus();
+  }, [offer]);
 
   // keep the newest message in view, unless the student scrolled up to read
   useEffect(() => {
     const element = scroller.current;
     if (element && stick.current) element.scrollTop = element.scrollHeight;
-  }, [entries, pending, error]);
+  }, [entries, pending, error, reading]);
 
   // the message box grows with what is typed, up to a limit (then it scrolls)
   useLayoutEffect(() => {
@@ -92,6 +131,8 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
 
   const answer = useCallback(
     async (history: ChatEntry[]) => {
+      // the note was closed while the question was being saved
+      if (!alive.current) return;
       setError(null);
       // made before anything is awaited, so leaving the note always stops this answer
       const run = new AbortController();
@@ -110,7 +151,7 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
         const budget = chatBudget(provider.kind);
         const messages = buildChatMessages({
           context: { topicName, noteTitle: note.title, noteDoc: note.doc },
-          history: history.map((entry) => ({ role: entry.role, content: entry.content })),
+          history: history.map((entry) => ({ role: entry.role, content: entry.content, page: entry.page })),
           budget,
         });
         const reply = await streamReply(provider, messages, {
@@ -141,17 +182,51 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
     [db, getNote, getProvider, noteId, topicName],
   );
 
+  /** Open an address from a message and read it. Null when the student stopped it. */
+  const readFirst = async (url: string, text: string, read: NonNullable<Props["readLink"]>): Promise<SharedPage | null> => {
+    const run = new AbortController();
+    controller.current = run;
+    stick.current = true;
+    setReading({ text, address: shortAddress(url) });
+    try {
+      return await read(url, run.signal);
+    } catch {
+      if (run.signal.aborted) return null;
+      // sent all the same: the AI is told that no text could be read
+      return { url, title: "", text: "", selection: false };
+    } finally {
+      if (controller.current === run) controller.current = null;
+      setReading(null);
+    }
+  };
+
   const send = async (text: string) => {
-    const content = text.trim();
-    if (content === "" || pending || entries === null || busy.current) return;
+    const typed = text.trim();
+    const page = attached;
+    if ((typed === "" && !page) || pending || reading || entries === null || busy.current) return;
     busy.current = true;
     setDraft("");
+    setAttached(null);
+    setError(null);
+    let shared = page;
     try {
-      const entry = await addChatEntry(db, { noteId, role: "user", content });
+      // an address on this computer or the local network is not opened by itself: what it shows may be private
+      const found = !page && readLink ? firstUrl(typed) : null;
+      const link = found && !isLocalAddress(found) ? found : null;
+      if (link && readLink) shared = await readFirst(link, typed, readLink);
+      if (link && shared === null) {
+        setDraft(text); // stopped before anything was sent
+        return;
+      }
+      const content = typed || defaultQuestion(shared?.selection ?? false);
+      const entry = await addChatEntry(db, { noteId, role: "user", content, page: shared });
       const history = [...entries, entry];
       setEntries(history);
       await answer(history);
     } catch (problem) {
+      // the question was not saved: it goes back in the box, with its page
+      setDraft((current) => (current === "" ? text : current));
+      setAttached((current) => current ?? shared);
       setError(errorText(problem));
     } finally {
       busy.current = false;
@@ -170,7 +245,7 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (pending) controller.current?.abort();
+    if (pending || reading) controller.current?.abort();
     else void send(draft);
   };
 
@@ -194,7 +269,7 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
 
   const last = entries?.at(-1);
   const canRetry = error !== null && last?.role === "user" && !pending;
-  const empty = entries !== null && entries.length === 0 && !pending;
+  const empty = entries !== null && entries.length === 0 && !pending && !reading;
 
   return (
     <section className="chat" aria-label="Chat" hidden={hidden}>
@@ -219,7 +294,7 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
         ) : (
           entries !== null &&
           entries.length > 0 && (
-            <button className="icon-btn" aria-label="Clear chat" title="Clear chat" disabled={pending !== null} onClick={() => setConfirmClear(true)}>
+            <button className="icon-btn" aria-label="Clear chat" title="Clear chat" disabled={pending !== null || reading !== null} onClick={() => setConfirmClear(true)}>
               <Eraser size={15} />
             </button>
           )
@@ -236,13 +311,26 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
           ) : (
             entries?.map((entry) =>
               entry.role === "user" ? (
-                <div key={entry.id} className="chat-msg is-user">
-                  {entry.content}
+                <div key={entry.id} className="chat-turn">
+                  {entry.page && <PageCard page={entry.page} onOpenLink={onOpenLink} />}
+                  <div className="chat-msg is-user">{entry.content}</div>
                 </div>
               ) : (
-                <Answer key={entry.id} entry={entry} onAddToNote={onAddToNote} />
+                <Answer key={entry.id} entry={entry} onAddToNote={onAddToNote} onOpenLink={onOpenLink} />
               ),
             )
+          )}
+
+          {reading && (
+            <>
+              <div className="chat-turn">
+                <div className="chat-msg is-user">{reading.text}</div>
+              </div>
+              <p className="chat-thinking" role="status">
+                Reading {reading.address}
+                <span className="chat-dots" aria-hidden="true" />
+              </p>
+            </>
           )}
 
           {pending && (
@@ -252,7 +340,7 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
                   Thinking<span className="chat-dots" aria-hidden="true" />
                 </p>
               ) : (
-                <Markdown text={pending.text} streaming />
+                <Markdown text={pending.text} streaming onOpenLink={onOpenLink} />
               )}
             </div>
           )}
@@ -282,22 +370,23 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
 
       <form className="chat-composer" onSubmit={onSubmit}>
         <div className="chat-field">
+          {attached && <AttachedPage page={attached} onRemove={() => setAttached(null)} />}
           <textarea
             ref={field}
             rows={1}
             value={draft}
-            placeholder={topicName ? `Ask about ${topicName}…` : "Ask anything…"}
+            placeholder={attached ? "Ask about this page…" : topicName ? `Ask about ${topicName}…` : "Ask anything…"}
             aria-label="Message"
             disabled={model === null}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
           />
-          {pending ? (
+          {pending || reading ? (
             <button type="submit" className="chat-send is-stop" aria-label="Stop" title="Stop">
               <Square size={12} fill="currentColor" />
             </button>
           ) : (
-            <button type="submit" className="chat-send" aria-label="Send" title="Send" disabled={draft.trim() === "" || entries === null}>
+            <button type="submit" className="chat-send" aria-label="Send" title="Send" disabled={(draft.trim() === "" && !attached) || entries === null}>
               <ArrowUp size={16} />
             </button>
           )}
@@ -305,98 +394,5 @@ export function NoteChat({ noteId, topicName, hidden = false, getNote, onAddToNo
         <p className="chat-hint">Enter to send, Shift+Enter for a new line</p>
       </form>
     </section>
-  );
-}
-
-function Answer({ entry, onAddToNote }: { entry: ChatEntry; onAddToNote(markdown: string): void }) {
-  const [done, setDone] = useState<"added" | "copied" | null>(null);
-  useEffect(() => {
-    if (!done) return;
-    const timer = setTimeout(() => setDone(null), 1800);
-    return () => clearTimeout(timer);
-  }, [done]);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(entry.content);
-      setDone("copied");
-    } catch {
-      // the clipboard can be unavailable; nothing to undo
-    }
-  };
-
-  return (
-    <div className="chat-msg is-assistant">
-      <Markdown text={entry.content} />
-      <div className="chat-actions">
-        <button
-          className="btn-quiet"
-          onClick={() => {
-            onAddToNote(entry.content);
-            setDone("added");
-          }}
-        >
-          {done === "added" ? <Check size={14} /> : <FilePlus2 size={14} />}
-          {done === "added" ? "Added to note" : "Add to note"}
-        </button>
-        <button className="btn-quiet" onClick={() => void copy()}>
-          {done === "copied" ? <Check size={14} /> : <Copy size={14} />}
-          {done === "copied" ? "Copied" : "Copy"}
-        </button>
-        {entry.model && <span className="chat-by">{entry.model}</span>}
-      </div>
-    </div>
-  );
-}
-
-function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
-  const html = useMemo(() => markdownToHtml(text), [text]);
-  // Links would replace Tutor in its own window, so they only show where they lead.
-  const stayHere = (event: MouseEvent) => {
-    if ((event.target as HTMLElement).closest("a")) event.preventDefault();
-  };
-  return <div className={`chat-md${streaming ? " is-streaming" : ""}`} onClick={stayHere} dangerouslySetInnerHTML={{ __html: html }} />;
-}
-
-function Welcome({ topicName, noteTitle, onPick }: { topicName: string; noteTitle: string; onPick(text: string): void }) {
-  const subject = noteTitle.trim() || topicName.trim();
-  const starters = [
-    subject ? `Explain ${subject} simply` : "Explain this topic simply",
-    "What are the key ideas I should know?",
-    "Check my note for mistakes",
-    "Ask me a question to test me",
-  ];
-  return (
-    <div className="chat-welcome">
-      <span className="chat-welcome-icon" aria-hidden="true">
-        <MessageCircle size={20} />
-      </span>
-      <h2>{topicName ? `Learn ${topicName} by asking` : "Learn by asking"}</h2>
-      <p className="muted">Ask anything while you write. The AI reads this note, so it can build on it and point out mistakes.</p>
-      <div className="chat-starters">
-        {starters.map((starter) => (
-          <button key={starter} className="chat-starter" onClick={() => onPick(starter)}>
-            {starter}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function NoModel({ onOpenSettings }: { onOpenSettings(): void }) {
-  return (
-    <div className="chat-welcome">
-      <span className="chat-welcome-icon" aria-hidden="true">
-        <MessageCircle size={20} />
-      </span>
-      <h2>Chat needs an AI model</h2>
-      <p className="muted">
-        Connect your Claude plan or an API key, or set up Qwen3 8B to run on this computer. Then ask anything while you write.
-      </p>
-      <button className="btn-primary" onClick={onOpenSettings}>
-        Open AI settings
-      </button>
-    </div>
   );
 }

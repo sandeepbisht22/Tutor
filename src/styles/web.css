@@ -1,0 +1,182 @@
+/* ---------- the web pane: Tutor's bar above the desktop shell's browser ---------- */
+
+.web {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--paper);
+  container: web / inline-size;
+}
+
+.web-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 46px;
+  padding: 6px 10px 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.web-nav {
+  display: flex;
+  flex: none;
+  gap: 1px;
+}
+
+.web-nav .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.web-nav .icon-btn:disabled {
+  opacity: 0.35;
+}
+
+/* the address field: quiet until it is used */
+.web-address {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--paper-3);
+  color: var(--pencil);
+  transition:
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.web-address:focus-within {
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--blue),
+    0 0 0 4px var(--blue-soft);
+  color: var(--graphite);
+}
+
+.web-address svg {
+  flex: none;
+}
+
+.web-address input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.web-ask {
+  flex: none;
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+
+/* loading: a short line running along the bottom of the bar */
+.web-progress {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.web-progress::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--blue);
+  animation: web-progress 1.1s var(--ease-in-out) infinite;
+}
+
+@keyframes web-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.web-problem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 5px 8px 5px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--danger-bg);
+  color: var(--red-ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.web-problem span {
+  flex: 1;
+}
+
+.web-problem .icon-btn {
+  width: 26px;
+  height: 26px;
+  color: inherit;
+}
+
+/* the browser is laid over this box; until the first page, it shows a way to start */
+.web-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.web-start {
+  padding: 0 24px 24px;
+}
+
+/* a narrow pane: the switch and the buttons keep only their icons */
+@container web (max-width: 640px) {
+  .web-bar .view-switch .segment {
+    gap: 0;
+    padding: 0 7px;
+    font-size: 0;
+  }
+
+  .web-ask,
+  .web-bar > .btn {
+    gap: 0;
+    width: 32px;
+    padding: 0;
+    font-size: 0;
+  }
+}
+
+@container web (max-width: 440px) {
+  .web-nav .icon-btn:not(:first-child) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .web-progress::after {
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
+}

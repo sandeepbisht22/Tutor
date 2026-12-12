@@ -163,6 +163,16 @@ export interface Question extends Schedule {
 
 export type ChatRole = "user" | "assistant";
 
+/** A web page (or the part of it the student selected) shared in the chat. */
+export interface SharedPage {
+  url: string;
+  title: string;
+  /** the page's text as it read when it was shared */
+  text: string;
+  /** only the part the student selected, not the whole page */
+  selection: boolean;
+}
+
 /** One message in the chat beside a note. */
 export interface ChatEntry {
   id: string;
@@ -171,6 +181,8 @@ export interface ChatEntry {
   content: string;
   /** which model wrote an answer, e.g. "sonnet · Claude Code"; null for the student's messages */
   model: string | null;
+  /** a web page the student shared with this message */
+  page: SharedPage | null;
   createdAt: number;
 }
 

@@ -1,35 +1,26 @@
 import Placeholder from "@tiptap/extension-placeholder";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import {
-  Bold,
-  Check,
-  Code,
-  Columns2,
-  FileText,
-  Heading2,
-  ImagePlus,
-  Italic,
-  List,
-  ListOrdered,
-  LoaderCircle,
-  MessageCircle,
-  PanelRightClose,
-  PanelRightOpen,
-  TextQuote,
-  Trash2,
-} from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import type { DocNode, Note } from "../domain/types";
+import { Check, LoaderCircle, PanelRightClose, PanelRightOpen, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import type { DocNode, Note, SharedPage } from "../domain/types";
+import { browserAvailable } from "../platform";
 import { getNote, saveNote } from "../repo/notes";
+import { openAndRead, openPage } from "../web/browser";
 import { errorText, useApp } from "./app";
 import { BlockId, currentBlock, isBlockIdSync, syncBlockIds, type CurrentBlock } from "./blockId";
 import { Figure } from "./figure";
+import { useStoredFlag } from "./hooks";
 import { importImage } from "./images";
 import { markdownToNoteHtml } from "./markdown";
-import { NoteChat } from "./NoteChat";
+import { NoteChat, type PageOffer } from "./NoteChat";
+import type { Pane } from "./notePanes";
 import { NoteQuestions } from "./NoteQuestions";
+import { insertionRange, Toolbar } from "./NoteToolbar";
+import { PaneDivider, PaneSwitch } from "./PaneControls";
 import { SlashMenu } from "./SlashMenu";
+import { usePanes } from "./usePanes";
+import { WebPane } from "./WebPane";
 
 interface Props {
   noteId: string;
@@ -43,16 +34,9 @@ interface Props {
   onOpenSettings(): void;
 }
 
-/** What the note screen shows: the chat, the note, or both side by side. */
-type View = "chat" | "note" | "split";
-
 const SAVE_DELAY = 600;
 const PANEL_KEY = "tutor.note-questions-shown";
-const VIEW_KEY = "tutor.note-view";
-const WIDTH_KEY = "tutor.chat-width";
-const CHAT_WIDTH = { default: 420, min: 300, step: 24 };
-/** the note keeps at least this much room beside the chat */
-const NOTE_MIN = 380;
+const DIVIDER_LABEL: Record<Pane, string> = { chat: "Chat width", web: "Web width", note: "Note width" };
 
 export function NoteScreen(props: Props) {
   const { db } = useApp();
@@ -77,14 +61,15 @@ function LoadedNote({ note, topicName, onLeave, onSuggest, onDelete, onOpenSetti
   const [savedAt, setSavedAt] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [panelOpen, setPanelOpen] = useState(() => readStored(PANEL_KEY) === "1");
-  const [view, setView] = useState<View>(() => readView());
-  const [chatWidth, setChatWidth] = useState(() => Number(readStored(WIDTH_KEY)) || CHAT_WIDTH.default);
+  const [panelOpen, showPanel] = useStoredFlag(PANEL_KEY, false);
   /** goes above 0 when "/question" asks the panel to open a new question form */
   const [askToken, setAskToken] = useState(0);
+  /** a page from the Web pane on its way to the chat */
+  const [offer, setOffer] = useState<PageOffer | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const layout = useRef<HTMLDivElement>(null);
-  const resizing = useRef(false);
+  const panes = usePanes(layout, panelOpen);
+  const { show } = panes;
   /** the student has been in the note's text, so its cursor is where answers go */
   const touched = useRef(false);
 
@@ -200,89 +185,100 @@ function LoadedNote({ note, topicName, onLeave, onSuggest, onDelete, onOpenSetti
     touched.current = true; // the next answer goes after this one
   }, []);
 
-  const showPanel = (open: boolean) => {
-    setPanelOpen(open);
-    store(PANEL_KEY, open ? "1" : "0");
-  };
   const togglePanel = () => showPanel(!panelOpen);
   const askQuestion = () => {
     showPanel(true);
     setAskToken((n) => n + 1);
   };
-  const showView = (next: View) => {
-    setView(next);
-    store(VIEW_KEY, next);
-  };
 
-  const resizeTo = (width: number) => {
-    const total = layout.current?.getBoundingClientRect().width ?? 0;
-    const max = Math.max(CHAT_WIDTH.min, total - NOTE_MIN);
-    const clamped = Math.round(Math.min(max, Math.max(CHAT_WIDTH.min, width)));
-    setChatWidth(clamped);
-    store(WIDTH_KEY, String(clamped));
-  };
-  const onDividerDown = (event: PointerEvent<HTMLDivElement>) => {
-    resizing.current = true;
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const onDividerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const box = layout.current?.getBoundingClientRect();
-    if (resizing.current && box) resizeTo(event.clientX - box.left);
-  };
-  const onDividerKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "ArrowLeft") resizeTo(chatWidth - CHAT_WIDTH.step);
-    else if (event.key === "ArrowRight") resizeTo(chatWidth + CHAT_WIDTH.step);
-    else return;
-    event.preventDefault();
-  };
+  /** A web link from the chat opens in the Web pane (in the browser preview, in a new tab). */
+  const openLink = useCallback(
+    (url: string) => {
+      if (!browserAvailable) {
+        window.open(url, "_blank", "noopener,noreferrer");
+        return;
+      }
+      show("web");
+      // a page that cannot be opened says why in the Web pane
+      void openPage(url).catch(() => undefined);
+    },
+    [show],
+  );
+  /** An address in a chat message: shown in the Web pane, and read for the chat. */
+  const readLink = useCallback(
+    (url: string, signal: AbortSignal) => {
+      show("web");
+      return openAndRead(url, signal);
+    },
+    [show],
+  );
+  const askInChat = useCallback(
+    (page: SharedPage) => {
+      show("chat");
+      setOffer({ page, key: Date.now() });
+    },
+    [show],
+  );
 
-  const switcher = <ViewSwitch view={view} onChange={showView} />;
+  const { order, shown } = panes;
+  const last = order[order.length - 1];
+  /** the pane switch starts the first pane's bar; Questions ends the note's bar, or the last pane's */
+  const switcher = (pane: Pane) => (pane === order[0] ? <PaneSwitch shown={shown} onToggle={panes.toggle} /> : null);
   const questionsButton = (
     <button className={`btn${panelOpen ? " is-on" : ""}`} aria-expanded={panelOpen} onClick={togglePanel}>
       {panelOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
       Questions
     </button>
   );
+  const questionsFor = (pane: Pane) => (pane === (shown.note ? "note" : last) ? questionsButton : null);
+  const dividerAfter = (pane: Pane): ReactNode => {
+    const index = order.indexOf(pane);
+    if (index < 0 || index >= order.length - 1) return null;
+    return (
+      <PaneDivider
+        label={DIVIDER_LABEL[pane]}
+        width={panes.layout?.sizes[index] ?? 0}
+        onDrag={(x) => panes.drag(index, x)}
+        onStep={(direction) => panes.step(index, direction)}
+        onReset={() => panes.reset(index)}
+      />
+    );
+  };
 
   return (
     <div className="note">
       <div
         ref={layout}
-        className={`note-layout view-${view}${panelOpen ? " has-panel" : ""}`}
-        style={{ "--chat-width": `${chatWidth}px` } as CSSProperties}
+        className="note-layout"
+        style={panes.layout ? ({ "--pane-columns": panes.layout.columns } as CSSProperties) : undefined}
       >
-        {/* Both panes stay mounted when hidden: an answer keeps coming, and the note keeps its place. */}
+        {/* The chat and the note stay mounted when hidden: an answer keeps coming, and the note keeps its place. */}
         <NoteChat
           noteId={note.id}
           topicName={topicName}
-          hidden={view === "note"}
+          hidden={!shown.chat}
           getNote={getNoteForChat}
           onAddToNote={addToNote}
           onOpenSettings={onOpenSettings}
-          leading={view !== "note" ? switcher : null}
-          trailing={view === "chat" ? questionsButton : null}
+          onOpenLink={openLink}
+          readLink={browserAvailable ? readLink : undefined}
+          offer={offer}
+          leading={switcher("chat")}
+          trailing={questionsFor("chat")}
         />
+        {dividerAfter("chat")}
 
-        {view === "split" && (
-          <div
-            className="note-divider"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Chat width"
-            aria-valuenow={chatWidth}
-            tabIndex={0}
-            onPointerDown={onDividerDown}
-            onPointerMove={onDividerMove}
-            onPointerUp={() => (resizing.current = false)}
-            onPointerCancel={() => (resizing.current = false)}
-            onDoubleClick={() => resizeTo(CHAT_WIDTH.default)}
-            onKeyDown={onDividerKey}
-          />
+        {/* once the panes are measured, so the browser is never put in a passing place */}
+        {shown.web && panes.layout && (
+          <>
+            <WebPane subject={title.trim() || topicName} leading={switcher("web")} trailing={questionsFor("web")} onAsk={askInChat} />
+            {dividerAfter("web")}
+          </>
         )}
 
-        <div className="note-main" hidden={view === "chat"}>
+        <div className="note-main" hidden={!shown.note}>
           <div className="note-bar">
-            {view === "note" && switcher}
+            {switcher("note")}
             {editor && <Toolbar editor={editor} onImage={() => fileInput.current?.click()} />}
             <input
               ref={fileInput}
@@ -361,6 +357,7 @@ function LoadedNote({ note, topicName, onLeave, onSuggest, onDelete, onOpenSetti
 
         {panelOpen && (
           <NoteQuestions
+            overlay={!panes.layout?.panelColumn}
             noteId={note.id}
             topicId={note.topicId}
             savedAt={savedAt}
@@ -376,108 +373,6 @@ function LoadedNote({ note, topicName, onLeave, onSuggest, onDelete, onOpenSetti
           />
         )}
       </div>
-    </div>
-  );
-}
-
-/**
- * Where an answer goes in the note: after the top-level block the cursor is
- * in once the student has written in the note, otherwise at the end. An empty
- * paragraph there is replaced rather than left above the answer.
- */
-function insertionRange(editor: Editor, atCursor: boolean): { from: number; to: number } {
-  const { doc, selection } = editor.state;
-  const index = atCursor ? selection.$to.index(0) : doc.childCount - 1;
-  const block = doc.maybeChild(index);
-  let start = 0;
-  for (let i = 0; i < index; i++) start += doc.child(i).nodeSize;
-  if (!block) return { from: doc.content.size, to: doc.content.size };
-  if (block.type.name === "paragraph" && block.content.size === 0) return { from: start, to: start + block.nodeSize };
-  const end = start + block.nodeSize;
-  return { from: end, to: end };
-}
-
-const VIEWS: { value: View; label: string; title: string; icon: ReactNode }[] = [
-  { value: "chat", label: "Chat", title: "Only the chat", icon: <MessageCircle size={15} /> },
-  { value: "note", label: "Note", title: "Only the note", icon: <FileText size={15} /> },
-  { value: "split", label: "Both", title: "The chat and the note side by side", icon: <Columns2 size={15} /> },
-];
-
-function ViewSwitch({ view, onChange }: { view: View; onChange(view: View): void }) {
-  return (
-    <div className="segmented view-switch" role="radiogroup" aria-label="Show">
-      {VIEWS.map((option) => (
-        <label key={option.value} className={`segment${view === option.value ? " is-selected" : ""}`} title={option.title}>
-          <input type="radio" name="note-view" checked={view === option.value} onChange={() => onChange(option.value)} />
-          {option.icon}
-          {option.label}
-        </label>
-      ))}
-    </div>
-  );
-}
-
-function readView(): View {
-  const stored = readStored(VIEW_KEY);
-  return stored === "chat" || stored === "note" || stored === "split" ? stored : "split";
-}
-
-function readStored(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function store(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // remembering the choice is optional
-  }
-}
-
-function Toolbar({ editor, onImage }: { editor: Editor; onImage(): void }) {
-  // re-render when the selection moves so the pressed states stay right
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const update = () => setTick((n) => n + 1);
-    editor.on("transaction", update);
-    return () => {
-      editor.off("transaction", update);
-    };
-  }, [editor]);
-
-  const tool = (label: string, active: boolean, run: () => void, icon: ReactNode) => (
-    <button
-      type="button"
-      className={`tool${active ? " is-active" : ""}`}
-      aria-label={label}
-      aria-pressed={active}
-      title={label}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={run}
-    >
-      {icon}
-    </button>
-  );
-
-  const chain = () => editor.chain().focus();
-  return (
-    <div className="toolbar" role="toolbar" aria-label="Formatting">
-      {tool("Heading", editor.isActive("heading", { level: 2 }), () => chain().toggleHeading({ level: 2 }).run(), <Heading2 size={16} />)}
-      {tool("Bold", editor.isActive("bold"), () => chain().toggleBold().run(), <Bold size={15} />)}
-      {tool("Italic", editor.isActive("italic"), () => chain().toggleItalic().run(), <Italic size={15} />)}
-      {tool("Bulleted list", editor.isActive("bulletList"), () => chain().toggleBulletList().run(), <List size={16} />)}
-      {tool("Numbered list", editor.isActive("orderedList"), () => chain().toggleOrderedList().run(), <ListOrdered size={16} />)}
-      {tool("Quote", editor.isActive("blockquote"), () => chain().toggleBlockquote().run(), <TextQuote size={16} />)}
-      {tool("Code", editor.isActive("codeBlock"), () => chain().toggleCodeBlock().run(), <Code size={15} />)}
-      <span className="toolbar-gap" />
-      <button type="button" className="tool is-wide" onMouseDown={(event) => event.preventDefault()} onClick={onImage}>
-        <ImagePlus size={16} />
-        Add image
-      </button>
     </div>
   );
 }
