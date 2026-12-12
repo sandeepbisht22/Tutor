@@ -5,7 +5,7 @@ import { Check, LoaderCircle, PanelRightClose, PanelRightOpen, Trash2 } from "lu
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { DocNode, Note, SharedPage } from "../domain/types";
 import { browserAvailable } from "../platform";
-import { getNote, saveNote } from "../repo/notes";
+import { getNote, saveNote, setSuggestQuestions } from "../repo/notes";
 import { openAndRead, openPage } from "../web/browser";
 import { errorText, useApp } from "./app";
 import { BlockId, currentBlock, isBlockIdSync, syncBlockIds, type CurrentBlock } from "./blockId";
@@ -62,6 +62,7 @@ function LoadedNote({ note, topicName, onLeave, onSuggest, onDelete, onOpenSetti
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [panelOpen, showPanel] = useStoredFlag(PANEL_KEY, false);
+  const [suggestOn, setSuggestOn] = useState(note.suggestQuestions);
   /** goes above 0 when "/question" asks the panel to open a new question form */
   const [askToken, setAskToken] = useState(0);
   /** a page from the Web pane on its way to the chat */
@@ -184,6 +185,22 @@ function LoadedNote({ note, topicName, onLeave, onSuggest, onDelete, onOpenSetti
     instance.chain().insertContentAt(range, markdownToNoteHtml(markdown)).scrollIntoView().run();
     touched.current = true; // the next answer goes after this one
   }, []);
+
+  /** Let the AI write questions from this note, or stop it. Shown at once, put back if saving fails. */
+  const switchSuggestions = useCallback(
+    async (on: boolean) => {
+      setSuggestOn(on);
+      try {
+        await setSuggestQuestions(db, note.id, on);
+      } catch (error) {
+        setSuggestOn(!on);
+        throw error;
+      }
+      // switched on: when the note closes, the AI reads it, as after an edit
+      if (on) edited.current = true;
+    },
+    [db, note.id],
+  );
 
   const togglePanel = () => showPanel(!panelOpen);
   const askQuestion = () => {
@@ -366,6 +383,8 @@ function LoadedNote({ note, topicName, onLeave, onSuggest, onDelete, onOpenSetti
             flushNote={flush}
             askToken={askToken}
             onAskHandled={() => setAskToken(0)}
+            suggestOn={suggestOn}
+            onSuggestOnChange={switchSuggestions}
             onSuggest={() => {
               edited.current = false; // the request below covers what "leave" would have asked for
               void flush().then(() => onSuggest(note.id));

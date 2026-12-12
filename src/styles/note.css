@@ -383,6 +383,36 @@
   line-height: 19px;
 }
 
+/* whether the AI writes questions from this note: a small white island like the cards below */
+.suggest-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.suggest-switch-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.suggest-switch-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.suggest-switch-note {
+  color: var(--graphite);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .note-questions ul,
 .suggestion-list {
   display: grid;

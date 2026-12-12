@@ -14,10 +14,13 @@ import {
   listBlocks,
   listBlocksAwaitingSuggestions,
   listNotes,
+  listNotesAwaitingSuggestions,
   listRecentNotes,
   markBlockSuggested,
   saveNote,
   searchNotes,
+  setSuggestQuestions,
+  suggestQuestionsOn,
 } from "./notes";
 import {
   acceptAllSuggestions,
@@ -60,6 +63,25 @@ describe("migrations", () => {
     await migrate(db);
     const rows = await db.select<{ n: number }>(`SELECT COUNT(*) AS n FROM schema_migrations`);
     expect(rows[0].n).toBe(migrations.length);
+  });
+
+  it("keeps notes and questions written before an upgrade, with questions switched on", async () => {
+    // a database as the previous release left it (schema v3)
+    const old = await openTestDb(migrations.slice(0, 3));
+    const topic = await createTopic(old, "Biology");
+    const note = await createNote(old, topic.id);
+    const saved = await saveNote(old, note.id, { title: "Cells", doc: doc(para("Mitochondria make most of the cell's energy.")) });
+    await createQuestion(old, { topicId: topic.id, noteId: note.id, prompt: "What makes most of a cell's energy?", answer: "Mitochondria" });
+
+    await migrate(old);
+
+    expect(await getNote(old, note.id)).toMatchObject({
+      title: "Cells",
+      doc: saved.doc,
+      text: "Mitochondria make most of the cell's energy.",
+      suggestQuestions: true,
+    });
+    expect((await listQuestionsForNote(old, note.id)).map((q) => q.answer)).toEqual(["Mitochondria"]);
   });
 });
 
@@ -177,6 +199,33 @@ describe("notes and source blocks", () => {
     expect((await getQuestion(db, question.id))?.sourceStatus).toBe("removed");
     await acknowledgeSource(db, question.id);
     expect(await getQuestion(db, question.id)).toMatchObject({ sourceStatus: "none", sourceBlockId: null });
+  });
+
+  it("makes questions from a note until you switch that off for it", async () => {
+    const topic = await createTopic(db, "Topic");
+    const note = await createNote(db, topic.id, "N");
+    expect(note.suggestQuestions).toBe(true);
+    const saved = await saveNote(db, note.id, { title: "N", doc: doc(para("one"), para("two")) });
+    await markBlockSuggested(db, note.id, saved.blocks[0]);
+    await createQuestion(db, { topicId: topic.id, noteId: note.id, prompt: "suggested", answer: "x", status: "suggested", origin: "ai" });
+    await createQuestion(db, { topicId: topic.id, noteId: note.id, prompt: "kept", answer: "x", origin: "ai" });
+    const before = await getNote(db, note.id);
+    expect(before?.suggestQuestions).toBe(true);
+    expect(await listNotesAwaitingSuggestions(db)).toEqual([note.id]);
+
+    // off: undecided suggestions go, questions you kept stay, and the AI leaves the note alone
+    await setSuggestQuestions(db, note.id, false);
+    expect(await suggestQuestionsOn(db, note.id)).toBe(false);
+    expect((await listQuestionsForNote(db, note.id)).map((q) => q.prompt)).toEqual(["kept"]);
+    expect(await listNotesAwaitingSuggestions(db)).toEqual([]);
+    // not an edit: the note keeps its place among recent notes
+    expect((await getNote(db, note.id))?.updatedAt).toBe(before?.updatedAt);
+
+    // on again: the AI reads the whole note afresh
+    await setSuggestQuestions(db, note.id, true);
+    expect(await suggestQuestionsOn(db, note.id)).toBe(true);
+    expect((await listBlocksAwaitingSuggestions(db, note.id)).map((b) => b.text)).toEqual(["one", "two"]);
+    expect(await listNotesAwaitingSuggestions(db)).toEqual([note.id]);
   });
 
   it("deleting a note deletes its questions and blocks", async () => {

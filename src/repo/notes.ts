@@ -10,6 +10,7 @@ interface NoteRow {
   title: string;
   content_json: string;
   content_text: string;
+  suggest_questions: number;
   created_at: number;
   updated_at: number;
 }
@@ -20,6 +21,7 @@ const toNote = (row: NoteRow): Note => ({
   title: row.title,
   doc: JSON.parse(row.content_json) as DocNode,
   text: row.content_text,
+  suggestQuestions: Number(row.suggest_questions) !== 0,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
@@ -97,7 +99,26 @@ export async function createNote(db: Db, topicId: string, title = ""): Promise<N
      VALUES ($1, $2, $3, $4, '', $5, $5)`,
     [id, topicId, title, JSON.stringify(EMPTY_DOC), now],
   );
-  return { id, topicId, title, doc: EMPTY_DOC, text: "", createdAt: now, updatedAt: now };
+  return { id, topicId, title, doc: EMPTY_DOC, text: "", suggestQuestions: true, createdAt: now, updatedAt: now };
+}
+
+/**
+ * Let the AI write questions from a note, or stop it. Switching off drops the
+ * suggestions still waiting for a decision (questions you kept stay) and makes
+ * the AI forget what it read, so switching on again has it read the whole note.
+ * Not an edit: the note keeps its place among recent notes.
+ */
+export async function setSuggestQuestions(db: Db, noteId: string, on: boolean): Promise<void> {
+  await db.execute(`UPDATE notes SET suggest_questions = $1 WHERE id = $2`, [on ? 1 : 0, noteId]);
+  if (on) return;
+  await db.execute(`DELETE FROM questions WHERE note_id = $1 AND status = 'suggested' AND origin = 'ai'`, [noteId]);
+  await db.execute(`UPDATE note_blocks SET suggested_hash = NULL WHERE note_id = $1`, [noteId]);
+}
+
+/** May the AI write questions from this note right now? (False for a deleted note.) */
+export async function suggestQuestionsOn(db: Db, noteId: string): Promise<boolean> {
+  const rows = await db.select<{ on: number }>(`SELECT suggest_questions AS "on" FROM notes WHERE id = $1`, [noteId]);
+  return rows.length > 0 && Number(rows[0].on) !== 0;
 }
 
 const CHUNK = 100;
@@ -174,11 +195,12 @@ export async function listBlocksAwaitingSuggestions(db: Db, noteId: string): Pro
   return rows.map(toBlock);
 }
 
-/** Notes that still have text the AI has not looked at, most recently edited first. */
+/** Notes that still have text the AI has not looked at, most recently edited first (switched-off notes left out). */
 export async function listNotesAwaitingSuggestions(db: Db, limit = 20): Promise<string[]> {
   const rows = await db.select<{ id: string }>(
     `SELECT n.id FROM notes n
-      WHERE EXISTS (SELECT 1 FROM note_blocks b
+      WHERE n.suggest_questions <> 0
+        AND EXISTS (SELECT 1 FROM note_blocks b
                      WHERE b.note_id = n.id AND (b.suggested_hash IS NULL OR b.suggested_hash <> b.content_hash))
       ORDER BY n.updated_at DESC
       LIMIT $1`,

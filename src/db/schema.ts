@@ -130,4 +130,6 @@ export const migrations: string[][] = [
     `ALTER TABLE chat_messages ADD COLUMN page_text TEXT`,
     `ALTER TABLE chat_messages ADD COLUMN page_selection INTEGER NOT NULL DEFAULT 0`,
   ],
+  // v4 — the student can stop the AI writing questions from a note; on for every note, old ones included
+  [`ALTER TABLE notes ADD COLUMN suggest_questions INTEGER NOT NULL DEFAULT 1`],
 ];

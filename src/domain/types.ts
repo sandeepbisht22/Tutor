@@ -59,6 +59,8 @@ export interface Note {
   title: string;
   doc: DocNode;
   text: string;
+  /** the AI may write questions from this note (on unless the student switched it off) */
+  suggestQuestions: boolean;
   createdAt: number;
   updatedAt: number;
 }

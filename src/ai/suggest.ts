@@ -3,7 +3,7 @@ import type { DocNode, NoteBlock, QuestionMedia } from "../domain/types";
 import { figureAnnotations } from "../lib/blocks";
 import { extractJson, extractJsonObjects, stripThinking } from "../llm/json";
 import type { ChatMessage, LlmProvider } from "../llm/types";
-import { getNote, listBlocks, listBlocksAwaitingSuggestions, markBlockSuggested } from "../repo/notes";
+import { getNote, listBlocks, listBlocksAwaitingSuggestions, markBlockSuggested, suggestQuestionsOn } from "../repo/notes";
 import { createQuestion, deleteStaleSuggestions, listQuestionsForNote } from "../repo/questions";
 
 /** Writing questions from notes: one small request per changed paragraph. */
@@ -104,7 +104,8 @@ export interface SuggestOptions {
  * Write suggestions for every block of a note whose text the AI has not seen
  * yet. Suggestions made from an older version of a block are replaced.
  * Returns how many questions were added. Stops at the first failed request,
- * leaving the remaining blocks for next time.
+ * leaving the remaining blocks for next time, and writes nothing for a note
+ * whose questions the student switched off (even while a request is running).
  */
 export async function suggestForNote(
   db: Db,
@@ -113,7 +114,7 @@ export async function suggestForNote(
   options: SuggestOptions = {},
 ): Promise<number> {
   const note = await getNote(db, noteId);
-  if (!note) return 0;
+  if (!note?.suggestQuestions) return 0;
   const pending = await listBlocksAwaitingSuggestions(db, noteId);
   if (pending.length === 0) return 0;
 
@@ -123,7 +124,7 @@ export async function suggestForNote(
   let added = 0;
 
   for (const block of pending) {
-    if (options.signal?.aborted) break;
+    if (options.signal?.aborted || !(await suggestQuestionsOn(db, noteId))) break;
     await deleteStaleSuggestions(db, noteId, block.id);
 
     // nothing to ask, or you already keep questions made from exactly this text
@@ -146,6 +147,8 @@ export async function suggestForNote(
       }),
       { maxTokens: 700, temperature: 0.3, signal: options.signal },
     );
+    // switched off while the model was writing: keep none of it
+    if (!(await suggestQuestionsOn(db, noteId))) break;
 
     const media = block.type === "figure" ? figureMedia(note.doc, block.id) : null;
     for (const suggestion of parseSuggestions(reply, asked, max)) {

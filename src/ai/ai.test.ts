@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../db/driver";
 import type { DocNode, NoteBlock } from "../domain/types";
 import type { ChatMessage, FetchLike, LlmProvider } from "../llm/types";
-import { createNote, saveNote } from "../repo/notes";
+import { createNote, saveNote, setSuggestQuestions } from "../repo/notes";
 import { createQuestion, listQuestionsForNote } from "../repo/questions";
 import { DEFAULT_SETTINGS } from "../repo/settings";
 import { createTopic } from "../repo/topics";
@@ -164,6 +164,36 @@ describe("writing suggestions", () => {
       const provider = fakeProvider(reply(1));
       expect(await suggestForNote(db, provider, noteId)).toBe(0);
       expect(provider.calls).toHaveLength(0);
+    });
+
+    it("writes nothing for a note whose questions are switched off, until they are on again", async () => {
+      await saveNote(db, noteId, { title: "t", doc: { type: "doc", content: [para(LONG)] } });
+      await setSuggestQuestions(db, noteId, false);
+      const provider = fakeProvider(reply(1));
+      expect(await suggestForNote(db, provider, noteId)).toBe(0);
+      expect(provider.calls).toHaveLength(0);
+
+      await setSuggestQuestions(db, noteId, true);
+      expect(await suggestForNote(db, provider, noteId)).toBe(1);
+    });
+
+    it("drops what the model wrote when questions are switched off while it was writing", async () => {
+      await saveNote(db, noteId, { title: "t", doc: { type: "doc", content: [para(LONG), para(`${LONG} Again.`)] } });
+      const calls: ChatMessage[][] = [];
+      const provider: LlmProvider = {
+        id: "fake",
+        label: "Fake",
+        kind: "local",
+        model: "fake",
+        async complete(messages) {
+          calls.push(messages);
+          await setSuggestQuestions(db, noteId, false); // the student flips the switch meanwhile
+          return reply(1)();
+        },
+      };
+      expect(await suggestForNote(db, provider, noteId)).toBe(0);
+      expect(calls).toHaveLength(1);
+      expect(await listQuestionsForNote(db, noteId)).toEqual([]);
     });
 
     it("stops on a failed request and picks the block up again next time", async () => {

@@ -1,5 +1,5 @@
 import { Check, Pause, Pencil, Play, Plus, Sparkles, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { figureMedia } from "../ai/suggest";
 import type { DocNode, Question } from "../domain/types";
 import {
@@ -26,6 +26,9 @@ interface Props {
   getDoc(): DocNode;
   flushNote(): Promise<void>;
   onSuggest(): void;
+  /** the AI may write questions from this note */
+  suggestOn: boolean;
+  onSuggestOnChange(on: boolean): Promise<void>;
   /** above 0: open the form for a new question about the paragraph the cursor is in */
   askToken: number;
   onAskHandled(): void;
@@ -36,7 +39,20 @@ interface Props {
 type Form = { mode: "new"; source: CurrentBlock | null; linked: boolean } | { mode: "edit"; id: string } | null;
 
 /** The panel beside a note: the questions made from it, and the AI's suggestions. */
-export function NoteQuestions({ noteId, topicId, savedAt, getCurrentBlock, getDoc, flushNote, onSuggest, askToken, onAskHandled, overlay = false }: Props) {
+export function NoteQuestions({
+  noteId,
+  topicId,
+  savedAt,
+  getCurrentBlock,
+  getDoc,
+  flushNote,
+  onSuggest,
+  suggestOn,
+  onSuggestOnChange,
+  askToken,
+  onAskHandled,
+  overlay = false,
+}: Props) {
   const { db, settings, getProvider, changed } = useApp();
   const questions = useLoad((database) => listQuestionsForNote(database, noteId), [noteId, savedAt]) ?? [];
   const [form, setForm] = useState<Form>(null);
@@ -81,6 +97,10 @@ export function NoteQuestions({ noteId, topicId, savedAt, getCurrentBlock, getDo
         {kept.length > 0 && <span className="panel-count">{kept.length}</span>}
       </header>
 
+      {settings.aiMode !== "off" && (
+        <SuggestSwitch on={suggestOn} afterEdits={settings.autoSuggest} onChange={(on) => void run(() => onSuggestOnChange(on))} />
+      )}
+
       <div className="row">
         <button
           className="btn"
@@ -92,14 +112,14 @@ export function NoteQuestions({ noteId, topicId, savedAt, getCurrentBlock, getDo
           <Plus size={14} />
           Write a question
         </button>
-        {aiReady && (
+        {aiReady && suggestOn && (
           <button className="btn" onClick={onSuggest} disabled={working}>
             {working ? <span className="pulse" aria-hidden="true" /> : <Sparkles size={14} />}
             {working ? "Writing…" : "Suggest some"}
           </button>
         )}
       </div>
-      {aiReady === false && settings.aiMode !== "off" && (
+      {aiReady === false && settings.aiMode !== "off" && suggestOn && (
         <p className="hint">Set up an AI model in Settings and Tutor will suggest questions from what you write.</p>
       )}
       {queue.lastError && !working && <p className="form-error">The AI model did not answer: {queue.lastError}</p>}
@@ -267,6 +287,44 @@ export function NoteQuestions({ noteId, topicId, savedAt, getCurrentBlock, getDo
         )}
       </ul>
     </aside>
+  );
+}
+
+interface SuggestSwitchProps {
+  on: boolean;
+  /** Settings has the AI suggest questions after a note is edited */
+  afterEdits: boolean;
+  onChange(on: boolean): void;
+}
+
+/** Whether the AI writes questions from this note. The line under it always says what happens next. */
+function SuggestSwitch({ on, afterEdits, onChange }: SuggestSwitchProps) {
+  const id = useId();
+  const note = !on
+    ? "Tutor leaves this note alone. You can still write your own."
+    : afterEdits
+      ? "Tutor suggests some after you edit the note."
+      : "Choose “Suggest some” when you want them.";
+  return (
+    <label className="suggest-switch">
+      <span className="suggest-switch-text">
+        <span id={`${id}-label`} className="suggest-switch-label">
+          Suggest questions from this note
+        </span>
+        <span id={`${id}-note`} className="suggest-switch-note">
+          {note}
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        className="switch"
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-note`}
+        checked={on}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+    </label>
   );
 }
 
