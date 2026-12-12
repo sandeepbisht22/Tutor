@@ -57,7 +57,7 @@ interface LoadedChat {
   entries: ChatEntry[];
   /** the other notes this chat is shared with */
   sharedWith: NoteRef[];
-  /** earlier chats on other notes, offered while this note's chat is empty */
+  /** earlier chats on other notes of the same sub-topic, offered while this note's chat is empty */
   earlier: ChatSummary[];
 }
 
@@ -65,7 +65,7 @@ async function loadChat(db: Db, noteId: string): Promise<LoadedChat> {
   const chatId = await chatOfNote(db, noteId);
   const entries = chatId ? await listChat(db, chatId) : [];
   const sharedWith = chatId ? await otherNotesInChat(db, noteId) : [];
-  const earlier = entries.length === 0 ? (await listChatsToContinue(db)).filter((chat) => chat.id !== chatId) : [];
+  const earlier = entries.length === 0 ? await listChatsToContinue(db, noteId) : [];
   return { chatId, entries, sharedWith, earlier };
 }
 

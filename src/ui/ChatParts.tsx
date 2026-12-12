@@ -147,7 +147,7 @@ export function ContinueChat({ chats, busy, onContinue, onStartNew }: ContinueCh
       <p className="muted">
         {single
           ? "Carry it on here: the AI keeps what was said and reads this note too. Or start a new chat for this note."
-          : "You have chatted on other notes. Pick one to carry on here: the AI keeps what was said and reads this note too."}
+          : "You have chatted on other notes in this topic. Pick one to carry on here: the AI keeps what was said and reads this note too."}
       </p>
       <ul className="chat-choices" aria-label="Earlier chats">
         {shown.map((chat) => (
@@ -156,7 +156,7 @@ export function ContinueChat({ chats, busy, onContinue, onStartNew }: ContinueCh
               <span className="chat-choice-text">
                 <span className="chat-choice-title">{chatTitles(chat)}</span>
                 <span className="chat-choice-meta">
-                  {[topicNames(chat), plural(chat.messageCount, "message"), ago(chat.lastAt)].filter(Boolean).join(" · ")}
+                  {plural(chat.messageCount, "message")} · {ago(chat.lastAt)}
                 </span>
                 {chat.firstQuestion && <span className="chat-choice-quote">“{chat.firstQuestion}”</span>}
               </span>
@@ -193,10 +193,6 @@ function chatTitles(chat: ChatSummary): string {
 function quotedTitles(chat: ChatSummary): string {
   const names = chat.notes.map((note) => `“${noteTitle(note.title)}”`);
   return names.length <= 2 ? names.join(" and ") || "another note" : `${names[0]} and ${names.length - 1} other notes`;
-}
-
-function topicNames(chat: ChatSummary): string {
-  return [...new Set(chat.notes.map((note) => note.topicName))].join(", ");
 }
 
 export function NoModel({ onOpenSettings }: { onOpenSettings(): void }) {

@@ -114,7 +114,7 @@ describe("migrations", () => {
       },
       { id: "m2", chatId, noteId: cells.id, role: "assistant", content: "The cell's energy currency.", model: "opus", page: null, createdAt: 1000 },
     ]);
-    expect((await listChatsToContinue(old)).map((chat) => chat.notes[0].title)).toEqual(["Cells"]);
+    expect((await listChatsToContinue(old, empty.id)).map((chat) => chat.notes[0].title)).toEqual(["Cells"]);
   });
 });
 

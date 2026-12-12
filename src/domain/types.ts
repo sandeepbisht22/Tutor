@@ -194,7 +194,6 @@ export interface ChatEntry {
 export interface ChatNote {
   id: string;
   title: string;
-  topicName: string;
 }
 
 /** An earlier chat the student can carry on with on another note. */

@@ -60,13 +60,27 @@ export async function startChat(db: Db, noteId: string, now = Date.now()): Promi
   return id;
 }
 
-/** Carry an earlier chat on in this note. Refused when the note already has messages of its own. */
+/**
+ * A chat is the chat of `noteId`'s topic when another note of that same topic
+ * (that exact sub-topic, not its parent or siblings) is in it.
+ */
+const IN_NOTES_TOPIC = `EXISTS (SELECT 1 FROM notes n JOIN notes me ON me.id = $1
+                                 WHERE n.chat_id = c.id AND n.topic_id = me.topic_id AND n.id <> me.id)`;
+
+/**
+ * Carry an earlier chat on in this note. Only a chat from the note's own
+ * sub-topic can be, and not when the note already has messages of its own.
+ */
 export async function continueChat(db: Db, noteId: string, chatId: string): Promise<void> {
   const current = await chatOfNote(db, noteId);
   if (current === chatId) return;
   if (current && (await countMessages(db, current)) > 0) throw new Error("This note already has a chat.");
-  const found = await db.select<{ id: string }>(`SELECT id FROM chats WHERE id = $1`, [chatId]);
+  const found = await db.select<{ id: string; here: number }>(`SELECT c.id, ${IN_NOTES_TOPIC} AS here FROM chats c WHERE c.id = $2`, [
+    noteId,
+    chatId,
+  ]);
   if (found.length === 0) throw new Error("That chat no longer exists.");
+  if (Number(found[0].here) === 0) throw new Error("Only a chat from this note's own topic can be carried on here.");
   await db.execute(`UPDATE notes SET chat_id = $1 WHERE id = $2`, [chatId, noteId]);
   await tidyChats(db);
 }
@@ -92,30 +106,32 @@ export async function otherNotesInChat(db: Db, noteId: string): Promise<NoteRef[
   return rows.map((row) => ({ id: row.id, topicId: row.topic_id, title: row.title, updatedAt: row.updated_at }));
 }
 
-/** Chats with at least one message, newest first, each with the notes it belongs to. */
-export async function listChatsToContinue(db: Db, limit = 30): Promise<ChatSummary[]> {
+/**
+ * The chats this note can carry on: those of other notes in its own sub-topic,
+ * with at least one message, newest first, each with the notes it belongs to.
+ */
+export async function listChatsToContinue(db: Db, noteId: string, limit = 30): Promise<ChatSummary[]> {
   const chats = await db.select<{ id: string; messages: number; last_at: number; first_question: string | null }>(
     `SELECT c.id, COUNT(m.id) AS messages, MAX(m.created_at) AS last_at,
             (SELECT substr(f.content, 1, ${QUESTION_PREVIEW}) FROM chat_messages f
               WHERE f.chat_id = c.id AND f.role = 'user'
               ORDER BY f.created_at, f.rowid LIMIT 1) AS first_question
        FROM chats c JOIN chat_messages m ON m.chat_id = c.id
+      WHERE ${IN_NOTES_TOPIC}
+        AND c.id IS NOT (SELECT chat_id FROM notes WHERE id = $1)
       GROUP BY c.id
       ORDER BY last_at DESC, c.id
-      LIMIT $1`,
-    [limit],
+      LIMIT $2`,
+    [noteId, limit],
   );
   if (chats.length === 0) return [];
 
-  const notes = await db.select<{ id: string; title: string; chat_id: string; topic_name: string }>(
-    `SELECT n.id, n.title, n.chat_id, t.name AS topic_name
-       FROM notes n JOIN topics t ON t.id = n.topic_id
-      WHERE n.chat_id IS NOT NULL
-      ORDER BY n.updated_at DESC, n.id`,
+  const notes = await db.select<{ id: string; title: string; chat_id: string }>(
+    `SELECT id, title, chat_id FROM notes WHERE chat_id IS NOT NULL ORDER BY updated_at DESC, id`,
   );
   const byChat = new Map<string, ChatNote[]>();
   for (const note of notes) {
-    byChat.set(note.chat_id, [...(byChat.get(note.chat_id) ?? []), { id: note.id, title: note.title, topicName: note.topic_name }]);
+    byChat.set(note.chat_id, [...(byChat.get(note.chat_id) ?? []), { id: note.id, title: note.title }]);
   }
   return chats.map((chat) => ({
     id: chat.id,

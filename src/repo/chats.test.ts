@@ -107,31 +107,53 @@ describe("a note's chat", () => {
 });
 
 describe("continuing a chat on another note", () => {
-  it("lists earlier chats with their notes, newest first, leaving out empty ones", async () => {
-    const other = await createTopic(db, "Networks");
-    const tcp = await createNote(db, other.id, "TCP");
-    await say(noteId, "What is a mutex?", 1000);
-    await say(noteId, "And a semaphore?", 1500);
-    await say(tcp.id, "Why three handshakes?", 2000);
-    const empty = await createNote(db, topicId, "Empty");
-    await startChat(db, empty.id);
+  it("offers only chats from the same sub-topic, newest first, leaving out empty ones", async () => {
+    // kubernetes › Source, kubernetes › Notes, Docker › Notes
+    const kubernetes = await createTopic(db, "kubernetes");
+    const k8sSource = await createTopic(db, "Source", kubernetes.id);
+    const k8sNotes = await createTopic(db, "Notes", kubernetes.id);
+    const docker = await createTopic(db, "Docker");
+    const dockerNotes = await createTopic(db, "Notes", docker.id);
 
-    expect(await listChatsToContinue(db)).toEqual([
+    const pods = await createNote(db, k8sNotes.id, "Pods");
+    await say(pods.id, "What is a pod?", 1000);
+    await say(pods.id, "And a ReplicaSet?", 1500);
+    const services = await createNote(db, k8sNotes.id, "Services");
+    await say(services.id, "What is a ClusterIP?", 2000);
+    // chats elsewhere, newer, are not offered: another topic's Notes, a sibling sub-topic, the parent topic
+    await say((await createNote(db, dockerNotes.id, "Start")).id, "Role: my Docker mentor", 3000);
+    await say((await createNote(db, k8sSource.id, "Readme")).id, "Summarise this", 4000);
+    await say((await createNote(db, kubernetes.id, "Overview")).id, "What is Kubernetes?", 5000);
+    await startChat(db, (await createNote(db, k8sNotes.id, "Empty")).id);
+
+    const deployments = await createNote(db, k8sNotes.id, "Deployments");
+    expect(await listChatsToContinue(db, deployments.id)).toEqual([
       {
-        id: await chatOfNote(db, tcp.id),
-        notes: [{ id: tcp.id, title: "TCP", topicName: "Networks" }],
+        id: await chatOfNote(db, services.id),
+        notes: [{ id: services.id, title: "Services" }],
         messageCount: 1,
         lastAt: 2000,
-        firstQuestion: "Why three handshakes?",
+        firstQuestion: "What is a ClusterIP?",
       },
       {
-        id: await chatOfNote(db, noteId),
-        notes: [{ id: noteId, title: "Concurrency", topicName: "Operating systems" }],
+        id: await chatOfNote(db, pods.id),
+        notes: [{ id: pods.id, title: "Pods" }],
         messageCount: 2,
         lastAt: 1500,
-        firstQuestion: "What is a mutex?",
+        firstQuestion: "What is a pod?",
       },
     ]);
+    // and a note in Docker › Notes is offered only the Docker chat
+    const dockerNote = await createNote(db, dockerNotes.id, "Images");
+    expect((await listChatsToContinue(db, dockerNote.id)).map((chat) => chat.firstQuestion)).toEqual(["Role: my Docker mentor"]);
+  });
+
+  it("will not carry a chat on in another topic", async () => {
+    const docker = await createTopic(db, "Docker");
+    const start = await createNote(db, docker.id, "Start");
+    await say(start.id, "Role: my Docker mentor");
+    await expect(continueChat(db, noteId, (await chatOfNote(db, start.id))!)).rejects.toThrow("topic");
+    expect(await chatOfNote(db, noteId)).toBeNull();
   });
 
   it("shares the chat: both notes see every message, whichever note it was written on", async () => {
@@ -148,9 +170,10 @@ describe("continuing a chat on another note", () => {
     expect((await otherNotesInChat(db, deadlocks.id)).map((note) => note.title)).toEqual(["Concurrency"]);
     expect((await otherNotesInChat(db, noteId)).map((note) => note.title)).toEqual(["Deadlocks"]);
     // one chat, listed once, under both notes
-    const [listed] = await listChatsToContinue(db);
-    expect(listed.notes.map((note) => note.title).sort()).toEqual(["Concurrency", "Deadlocks"]);
-    expect(await listChatsToContinue(db)).toHaveLength(1);
+    const third = await createNote(db, topicId, "Semaphores");
+    const listed = await listChatsToContinue(db, third.id);
+    expect(listed).toHaveLength(1);
+    expect(listed[0].notes.map((note) => note.title).sort()).toEqual(["Concurrency", "Deadlocks"]);
   });
 
   it("will not replace a chat the note already has", async () => {
@@ -191,12 +214,13 @@ describe("continuing a chat on another note", () => {
     expect(await db.select(`SELECT id FROM chats`)).toEqual([]);
   });
 
-  it("deleting a topic keeps a chat shared with a note elsewhere", async () => {
+  it("deleting a topic keeps a chat shared with a note elsewhere (shared before chats kept to one topic)", async () => {
     const parent = await createTopic(db, "Biology");
     const child = await createTopic(db, "Cells", parent.id);
     const cell = await createNote(db, child.id, "Mitochondria");
     await say(cell.id, "first");
-    await continueChat(db, noteId, (await chatOfNote(db, cell.id))!);
+    // the first release of shared chats let a chat cross topics
+    await db.execute(`UPDATE notes SET chat_id = $1 WHERE id = $2`, [await chatOfNote(db, cell.id), noteId]);
     await say(noteId, "second");
 
     await deleteTopic(db, parent.id);
